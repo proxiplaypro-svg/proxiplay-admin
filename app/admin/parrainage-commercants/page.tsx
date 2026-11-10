@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { MerchantReferralProgramToggle } from "@/components/admin/MerchantReferralProgramToggle";
+import { MerchantReferralConditionsPanel } from "@/components/admin/MerchantReferralConditionsPanel";
 import {
   approveMerchantReferral,
   confirmMerchantFirstPayment,
@@ -294,6 +295,8 @@ export default function AdminParrainageCommercantsPage() {
             </table>
           </div>
         )}
+
+        <MerchantReferralConditionsPanel />
       </div>
 
       {rejectTarget && (
