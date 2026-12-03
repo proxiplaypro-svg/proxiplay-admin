@@ -20,6 +20,7 @@
     "test:merchant-media": "tsx --test merchant-media.test.ts && node --test merchant-media-ui.test.mjs",
     "test:merchant-media-api": "firebase --config firebase.emulator.json emulators:exec --project demo-admin-merchants --only firestore,auth \"tsx --test --test-concurrency=1 merchant-admin.test.ts merchant-photos-api.test.ts\"",
     "test:merchant-emails": "node --test functions/test/managed_merchant_email.test.cjs",
+    "test:new-game": "tsx --test new-game-post-creation.test.ts && node --test new-game-post-creation-ui.test.mjs",
     "test:admin-api": "firebase --config firebase.emulator.json emulators:exec --only firestore,auth \"tsx --test referral-games-api.test.ts\"",
     "test:admin-qr": "firebase --config firebase.emulator.json emulators:exec --project demo-admin-qr --only firestore,auth \"tsx --test secure-game-qr.test.ts\"",
     "test:emulator-rules-guard": "firebase --config firebase.emulator.json emulators:exec --project demo-rules-guard --only firestore,auth \"node --test functions/test/firestore_emulator_rules_guard.test.cjs\"",

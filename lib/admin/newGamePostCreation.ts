@@ -6,6 +6,70 @@ export function shouldOfferInstantWinnerGeneration(secondaryPrizeCount: number) 
   return secondaryPrizeCount > 0;
 }
 
+export type InstantWinnerGenerationSummary = {
+  createdCount: number;
+  existingCount: number;
+  message: string;
+};
+
+function formatLotCount(count: number) {
+  return `${count} lot${count > 1 ? "s" : ""} secondaire${count > 1 ? "s" : ""}`;
+}
+
+/**
+ * Reads the generateInstantWinnersForGame response with the same coherence
+ * rule as the game edit modal. Throws when the response cannot be trusted, so
+ * the caller shows an error instead of a false success.
+ */
+export function describeInstantWinnerGenerationResult(result: unknown): InstantWinnerGenerationSummary {
+  const data = (result ?? {}) as {
+    ok?: unknown;
+    createdCount?: unknown;
+    existingCount?: unknown;
+    desiredCount?: unknown;
+  };
+  const createdCount = typeof data.createdCount === "number" ? data.createdCount : 0;
+  const existingCount = typeof data.existingCount === "number" ? data.existingCount : 0;
+  const desiredCount = typeof data.desiredCount === "number" ? data.desiredCount : null;
+  if (
+    data.ok !== true ||
+    desiredCount === null ||
+    createdCount < 0 ||
+    existingCount < 0 ||
+    createdCount + existingCount !== desiredCount
+  ) {
+    throw new Error("La réponse de génération des lots secondaires est incohérente.");
+  }
+  if (createdCount > 0) {
+    return { createdCount, existingCount, message: `${formatLotCount(createdCount)} généré${createdCount > 1 ? "s" : ""}.` };
+  }
+  if (existingCount > 0) {
+    return { createdCount, existingCount, message: `${formatLotCount(existingCount)} déjà présent${existingCount > 1 ? "s" : ""}, rien à générer.` };
+  }
+  return { createdCount, existingCount, message: "Aucun lot secondaire à générer pour ce jeu." };
+}
+
+/**
+ * Generation stays available on the post-creation panel only while the game
+ * is still a draft: regenerating instant winners on a running game is not
+ * allowed from this page.
+ */
+export function canGenerateInstantWinnersAfterCreation(state: {
+  hasSecondaryPrizes: boolean;
+  activated: boolean;
+  generationSucceeded: boolean;
+}) {
+  return state.hasSecondaryPrizes && !state.activated && !state.generationSucceeded;
+}
+
+/** Activating without a successful generation asks for an explicit confirmation. */
+export function activationNeedsGenerationConfirmation(state: {
+  hasSecondaryPrizes: boolean;
+  generationSucceeded: boolean;
+}) {
+  return state.hasSecondaryPrizes && !state.generationSucceeded;
+}
+
 export type NewGameCreationAccessMode = "public" | "qr_only";
 
 type NewGameCreationResult = {

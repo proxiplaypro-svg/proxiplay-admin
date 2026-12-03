@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  activationNeedsGenerationConfirmation,
+  canGenerateInstantWinnersAfterCreation,
   createGameThenPreparePostCreation,
+  describeInstantWinnerGenerationResult,
   getNewGamePostCreationRoute,
   shouldOfferInstantWinnerGeneration,
 } from "./lib/admin/newGamePostCreation";
@@ -91,4 +94,48 @@ test("le bloc QR de modification est reserve aux jeux qr_only et expose l action
   assert.equal(isQrOnlyGame("public"), false);
   assert.equal(getQrGenerationActionLabel("missing"), "Générer le QR code");
   assert.equal(getQrGenerationActionLabel("regeneration-required"), "Régénérer le QR code");
+});
+
+test("resultat de generation : nombre de lots generes ou deja presents", () => {
+  assert.equal(
+    describeInstantWinnerGenerationResult({ ok: true, createdCount: 3, existingCount: 0, desiredCount: 3 }).message,
+    "3 lots secondaires générés.",
+  );
+  assert.equal(
+    describeInstantWinnerGenerationResult({ ok: true, createdCount: 1, existingCount: 0, desiredCount: 1 }).message,
+    "1 lot secondaire généré.",
+  );
+  assert.equal(
+    describeInstantWinnerGenerationResult({ ok: true, createdCount: 0, existingCount: 2, desiredCount: 2 }).message,
+    "2 lots secondaires déjà présents, rien à générer.",
+  );
+  assert.equal(
+    describeInstantWinnerGenerationResult({ ok: true, createdCount: 0, existingCount: 0, desiredCount: 0 }).message,
+    "Aucun lot secondaire à générer pour ce jeu.",
+  );
+});
+
+test("resultat de generation incoherent ou en echec : erreur, pas de faux succes", () => {
+  for (const result of [
+    undefined,
+    { ok: false, createdCount: 3, existingCount: 0, desiredCount: 3 },
+    { ok: true, createdCount: 2, existingCount: 0, desiredCount: 3 },
+    { ok: true, createdCount: 3, existingCount: 0 },
+    { ok: true, createdCount: -1, existingCount: 1, desiredCount: 0 },
+  ]) {
+    assert.throws(() => describeInstantWinnerGenerationResult(result), /incohérente/);
+  }
+});
+
+test("generation proposee seulement tant que le jeu est en brouillon et non deja generee", () => {
+  assert.equal(canGenerateInstantWinnersAfterCreation({ hasSecondaryPrizes: true, activated: false, generationSucceeded: false }), true);
+  assert.equal(canGenerateInstantWinnersAfterCreation({ hasSecondaryPrizes: true, activated: true, generationSucceeded: false }), false);
+  assert.equal(canGenerateInstantWinnersAfterCreation({ hasSecondaryPrizes: true, activated: false, generationSucceeded: true }), false);
+  assert.equal(canGenerateInstantWinnersAfterCreation({ hasSecondaryPrizes: false, activated: false, generationSucceeded: false }), false);
+});
+
+test("activation sans generation reussie : confirmation demandee", () => {
+  assert.equal(activationNeedsGenerationConfirmation({ hasSecondaryPrizes: true, generationSucceeded: false }), true);
+  assert.equal(activationNeedsGenerationConfirmation({ hasSecondaryPrizes: true, generationSucceeded: true }), false);
+  assert.equal(activationNeedsGenerationConfirmation({ hasSecondaryPrizes: false, generationSucceeded: false }), false);
 });

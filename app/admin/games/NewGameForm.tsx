@@ -17,7 +17,10 @@ import { validateGamePrizes } from "@/lib/firebase/gamePrizeValidation";
 import { generateInstantWinnersForGame } from "@/lib/firebase/instantWinners";
 import { issueGameQr } from "@/lib/admin/gameQrClient";
 import {
+  activationNeedsGenerationConfirmation,
+  canGenerateInstantWinnersAfterCreation,
   createGameThenPreparePostCreation,
+  describeInstantWinnerGenerationResult,
   getNewGamePostCreationRoute,
   shouldOfferInstantWinnerGeneration,
 } from "@/lib/admin/newGamePostCreation";
@@ -125,6 +128,8 @@ export default function NewGameForm({
   const [activateError, setActivateError] = useState<string | null>(null);
   const [generatingInstantWinners, setGeneratingInstantWinners] = useState(false);
   const [generationError, setGenerationError] = useState<string | null>(null);
+  const [generationResult, setGenerationResult] = useState<string | null>(null);
+  const [confirmingActivation, setConfirmingActivation] = useState(false);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [secondaryPrizes, setSecondaryPrizes] = useState<SecondaryPrizeFormItem[]>([]);
@@ -272,15 +277,28 @@ export default function NewGameForm({
     }
   };
 
+  const resetPostCreationState = () => {
+    setCreatedGame(null);
+    setQrIssueFailed(false);
+    setQrRetryError(null);
+    setActivated(false);
+    setActivateError(null);
+    setConfirmingActivation(false);
+    setGenerationError(null);
+    setGenerationResult(null);
+  };
+
   const handleGenerateInstantWinners = async () => {
-    if (!createdGame) return;
+    if (!createdGame || activated || activating) return;
     setGeneratingInstantWinners(true);
     setGenerationError(null);
+    setConfirmingActivation(false);
     try {
-      await generateInstantWinnersForGame(createdGame.id);
-      router.replace(getNewGamePostCreationRoute(createdGame.merchantId));
+      const result = await generateInstantWinnersForGame(createdGame.id);
+      // The panel stays on screen: the admin can still activate the game.
+      setGenerationResult(describeInstantWinnerGenerationResult(result).message);
     } catch {
-      setGenerationError("Impossible de generer les lots secondaires. Tu peux reessayer depuis la fiche du jeu.");
+      setGenerationError("Impossible de générer les lots secondaires. Tu peux réessayer.");
     } finally {
       setGeneratingInstantWinners(false);
     }
@@ -301,8 +319,19 @@ export default function NewGameForm({
     }
   };
 
-  const handleActivate = async () => {
-    if (!createdGame) return;
+  const handleActivate = async ({ confirmed = false }: { confirmed?: boolean } = {}) => {
+    if (!createdGame || generatingInstantWinners) return;
+    if (
+      !confirmed &&
+      activationNeedsGenerationConfirmation({
+        hasSecondaryPrizes: createdGame.hasSecondaryPrizes,
+        generationSucceeded: generationResult !== null,
+      })
+    ) {
+      setConfirmingActivation(true);
+      return;
+    }
+    setConfirmingActivation(false);
     setActivating(true);
     setActivateError(null);
     try {
@@ -339,18 +368,29 @@ export default function NewGameForm({
             </div> : null}
             {activateError ? <p className="mt-2 text-[13px] text-[#E24B4A]">{activateError}</p> : null}
             <div className="mt-3 flex flex-wrap gap-3">
-              {createdGame.hasSecondaryPrizes ? <button type="button" onClick={() => void handleGenerateInstantWinners()} disabled={generatingInstantWinners} className="inline-flex items-center justify-center rounded-[10px] bg-[#639922] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#5a8b1f] disabled:opacity-50">
+              {canGenerateInstantWinnersAfterCreation({ hasSecondaryPrizes: createdGame.hasSecondaryPrizes, activated, generationSucceeded: generationResult !== null }) ? <button type="button" onClick={() => void handleGenerateInstantWinners()} disabled={generatingInstantWinners || activating} className="inline-flex items-center justify-center rounded-[10px] bg-[#639922] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#5a8b1f] disabled:opacity-50">
                 {generatingInstantWinners ? "Génération…" : "Générer les lots secondaires"}
               </button> : null}
               <button type="button" onClick={() => router.replace(getNewGamePostCreationRoute(createdGame.merchantId))} disabled={generatingInstantWinners} className="inline-flex items-center justify-center rounded-[10px] border border-[#E0E0DA] bg-white px-4 py-2 text-[13px] font-medium text-[#1A1A1A] hover:bg-[#FAFAF8]">Retourner aux jeux</button>
-              {generationError ? <p className="basis-full text-[13px] text-[#E24B4A]">{generationError}</p> : null}
-              {!activated ? (
-                <button type="button" onClick={() => void handleActivate()} disabled={activating} className="inline-flex items-center justify-center rounded-[10px] bg-[#639922] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#5a8b1f] disabled:opacity-50">
+              {generationResult ? <p role="status" className="basis-full text-[13px] text-[#3B6D11]">{generationResult}</p> : null}
+              {generationError ? <p role="alert" className="basis-full text-[13px] text-[#E24B4A]">{generationError}</p> : null}
+              {createdGame.hasSecondaryPrizes && activated ? <p className="basis-full text-[13px] text-[#7A4A00]">Jeu activé : la génération des lots secondaires n&apos;est plus possible depuis cette page.</p> : null}
+              {!activated && confirmingActivation ? (
+                <div role="alertdialog" aria-label="Confirmer l'activation" className="basis-full rounded-[8px] border border-[#F2CA7E] bg-[#FFF8E8] p-3 text-[13px] text-[#7A4A00]">
+                  <p>Les lots secondaires n&apos;ont pas été générés. Activer quand même ?</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => void handleActivate({ confirmed: true })} disabled={activating || generatingInstantWinners} className="inline-flex rounded-[8px] bg-[#639922] px-3 py-2 font-medium text-white disabled:opacity-50">Activer quand même</button>
+                    <button type="button" onClick={() => setConfirmingActivation(false)} disabled={activating} className="inline-flex rounded-[8px] border border-[#E0E0DA] bg-white px-3 py-2 font-medium text-[#1A1A1A] disabled:opacity-50">Annuler</button>
+                  </div>
+                </div>
+              ) : null}
+              {!activated && !confirmingActivation ? (
+                <button type="button" onClick={() => void handleActivate()} disabled={activating || generatingInstantWinners} className="inline-flex items-center justify-center rounded-[10px] bg-[#639922] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#5a8b1f] disabled:opacity-50">
                   {activating ? "Activation…" : "Activer maintenant"}
                 </button>
               ) : null}
               <Link href={`/admin/games?merchantId=${createdGame.merchantId}`} className="inline-flex items-center justify-center rounded-[10px] border border-[#E0E0DA] bg-white px-4 py-2 text-[13px] font-medium text-[#1A1A1A] hover:bg-[#FAFAF8]">Voir dans Jeux & campagnes</Link>
-              <button type="button" onClick={() => setCreatedGame(null)} className="inline-flex items-center justify-center rounded-[10px] border border-[#E8E8E4] bg-white px-4 py-2 text-[13px] font-medium text-[#666] hover:bg-[#F7F7F5]">Créer un autre jeu</button>
+              <button type="button" onClick={resetPostCreationState} disabled={generatingInstantWinners || activating} className="inline-flex items-center justify-center rounded-[10px] border border-[#E8E8E4] bg-white px-4 py-2 text-[13px] font-medium text-[#666] hover:bg-[#F7F7F5] disabled:opacity-50">Créer un autre jeu</button>
             </div>
           </div>
         ) : null}
