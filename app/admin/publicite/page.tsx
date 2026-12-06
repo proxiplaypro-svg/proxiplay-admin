@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { auth } from "@/lib/firebase/auth";
-import { AD_DEFAULT_DISPLAY_LABEL, AD_DISPLAY_LABEL_MAX_LENGTH, getAdCampaignStatus, resolveAdDisplayLabel, type AdCampaignRecord, type AdPlacement } from "@/lib/admin/adCampaign";
+import { AD_APP_SCREENS, AD_DEFAULT_DISPLAY_LABEL, AD_DISPLAY_LABEL_MAX_LENGTH, adAppDestination, adAppScreenOf, getAdCampaignStatus, type AdAppScreen, resolveAdDisplayLabel, type AdCampaignRecord, type AdPlacement } from "@/lib/admin/adCampaign";
 import { getAdImageFormat, isAdImageRatioCompatible } from "@/lib/admin/adImageFormat";
 import { adCreativeFolder, isCreativeStoredFor } from "@/lib/admin/adProjection";
 
@@ -67,6 +67,7 @@ function Editor({ form, change, close, saved }: { form: Form; change: (next: For
   const [imageDimensions, setImageDimensions] = useState<ImageDimensions | null>(null);
   const format = getAdImageFormat(form.placement);
   const compatible = imageDimensions === null ? null : isAdImageRatioCompatible(form.placement, imageDimensions.width, imageDimensions.height);
+  const appScreen = adAppScreenOf(form.destinationUrl);
 
   useEffect(() => { setImageDimensions(null); }, [form.id, form.sourceCampaignId]);
 
@@ -116,7 +117,13 @@ function Editor({ form, change, close, saved }: { form: Form; change: (next: For
       <label className="grid gap-1 text-sm">Annonceur<input value={form.advertiser} onChange={(event) => change({ ...form, advertiser: event.target.value })} className="rounded border px-3 py-2" /></label>
       <label className="grid gap-1 text-sm">Emplacement<select value={form.placement} onChange={(event) => change({ ...form, placement: event.target.value as AdPlacement, frequencyCapHours: event.target.value === "open" ? form.frequencyCapHours : "" })} className="rounded border px-3 py-2"><option value="home_banner">Bandeau Home</option><option value="home_banner_referral">Bandeau Home — sous parrainage commerçant</option><option value="open">Publicité d’ouverture</option></select><ImageFormatHelp placement={form.placement} /></label>
       <label className="grid gap-1 text-sm">Libellé affiché dans l’application<input value={form.displayLabel} maxLength={AD_DISPLAY_LABEL_MAX_LENGTH} onChange={(event) => change({ ...form, displayLabel: event.target.value })} placeholder={AD_DEFAULT_DISPLAY_LABEL} className="rounded border px-3 py-2" /><span className="text-xs text-[#666]">{[...form.displayLabel.trim()].length}/{AD_DISPLAY_LABEL_MAX_LENGTH} caractères. Affiché au-dessus des bandeaux et sur la publicité d’ouverture ; vide = « {AD_DEFAULT_DISPLAY_LABEL} ».</span></label>
-      <label className="grid gap-1 text-sm">Destination au clic (URL)<input type="url" value={form.destinationUrl} onChange={(event) => change({ ...form, destinationUrl: event.target.value })} className="rounded border px-3 py-2" /></label>
+      <div className="grid gap-1 text-sm">
+        <label className="grid gap-1">Destination au clic<select value={appScreen ? "app" : "web"} onChange={(event) => change({ ...form, destinationUrl: event.target.value === "app" ? adAppDestination(AD_APP_SCREENS[0].path) : "" })} className="rounded border px-3 py-2"><option value="web">Page web (URL)</option><option value="app">Écran de l’application</option></select></label>
+        {appScreen
+          ? <select aria-label="Écran de l’application" value={appScreen} onChange={(event) => change({ ...form, destinationUrl: adAppDestination(event.target.value as AdAppScreen) })} className="rounded border px-3 py-2">{AD_APP_SCREENS.map((screen) => <option key={screen.path} value={screen.path}>{screen.label}</option>)}</select>
+          : <input type="url" aria-label="URL de destination" placeholder="https://…" value={form.destinationUrl} onChange={(event) => change({ ...form, destinationUrl: event.target.value })} className="rounded border px-3 py-2" />}
+        <span className="text-xs text-[#666]">{appScreen ? "Le clic ouvre directement cet écran dans l’application (connexion demandée si besoin)." : "Vide = aucune action au clic."}</span>
+      </div>
       <label className="grid gap-1 text-sm">Début<input type="date" value={form.startDate} onChange={(event) => change({ ...form, startDate: event.target.value })} className="rounded border px-3 py-2" /></label>
       <label className="grid gap-1 text-sm">Fin<input type="date" value={form.endDate} onChange={(event) => change({ ...form, endDate: event.target.value })} className="rounded border px-3 py-2" /></label>
       {form.placement === "open" && <label className="grid gap-1 text-sm">Fréquence (heures)<input type="number" min="0" value={form.frequencyCapHours} onChange={(event) => change({ ...form, frequencyCapHours: event.target.value })} className="rounded border px-3 py-2" /><span className="text-xs text-[#666]">0 = à chaque ouverture de l&apos;application</span></label>}

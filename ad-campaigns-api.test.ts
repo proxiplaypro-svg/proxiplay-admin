@@ -170,6 +170,35 @@ test("publie, bloque les chevauchements et désactive le bandeau sous parrainage
   assert.equal((await db.collection("ads").doc("home_banner_referral").get()).data()?.enabled, false);
 });
 
+test("destination au clic : un écran listé de l’application est accepté et publié, un autre refusé", async () => {
+  const referralScreen = "proxiplay://proxiplay.com/parrainageCommercantPage";
+  const input = {
+    name: "Parrainage Commerçants",
+    advertiser: "Proxiplay",
+    placement: "open",
+    image_url: "https://example.com/open.png",
+    destination_url: referralScreen,
+    start_date: futureDay(1),
+    end_date: futureDay(5),
+    frequency_cap_hours: 0,
+  };
+  for (const destination_url of ["proxiplay://proxiplay.com/adminPage", "proxiplay://game/parrainageCommercantPage", "javascript:alert(1)"]) {
+    assert.equal((await POST(collectionRequest("POST", { ...input, destination_url }))).status, 400, destination_url);
+  }
+  const created = await POST(collectionRequest("POST", input));
+  assert.equal(created.status, 201);
+  const id = (await created.json() as { id: string }).id;
+  generatedCampaignIds.push(id);
+  assert.equal((await db.collection("ad_campaigns").doc(id).get()).data()?.destination_url, referralScreen);
+
+  assert.equal((await PATCH(request(id, "PATCH", { destination_url: "proxiplay://proxiplay.com/adminPage" }), context(id))).status, 400);
+  assert.equal((await PATCH(request(id, "PATCH", { destination_url: "proxiplay://proxiplay.com/parrainageJoueurPage" }), context(id))).status, 200);
+  assert.equal((await PATCH(request(id, "PATCH", { destination_url: referralScreen, action: "publish" }), context(id))).status, 200);
+  const projection = (await db.collection("ads").doc("open").get()).data();
+  assert.equal(projection?.campaign_id, id);
+  assert.equal(projection?.destination_url, referralScreen);
+});
+
 test("interprète les dates civiles dans Europe/Paris à la création et à la modification", async () => {
   const input = {
     name: "Dates Paris",
