@@ -7,6 +7,7 @@ import {
   cleanAdDisplayLabel,
   isAdCommunicationType,
   isAdPlacement,
+  isValidAdDestination,
   isValidAdDisplayLabel,
   resolveAdDisplayLabel,
   normalizeAdCommunicationType,
@@ -111,14 +112,7 @@ function parseCampaign(body: Record<string, unknown>, existing?: CampaignData): 
   if (!name || !advertiser || !startAt || !endAt || startAt.toMillis() >= endAt.toMillis()) return null;
   if (placement === "open" && (!Number.isInteger(frequency) || (frequency ?? -1) < 0)) return null;
   if (placement !== "open" && frequency !== null) return null;
-  if (destinationUrl) {
-    try {
-      const destination = new URL(destinationUrl);
-      if (destination.protocol !== "https:" && destination.protocol !== "http:") return null;
-    } catch {
-      return null;
-    }
-  }
+  if (!isValidAdDestination(destinationUrl)) return null;
 
   return {
     name,

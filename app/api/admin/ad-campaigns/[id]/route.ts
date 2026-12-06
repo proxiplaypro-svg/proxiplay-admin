@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { adCampaignsOverlap, cleanAdDisplayLabel, formatAdDateInput, getAdCampaignStatus, isAdCommunicationType, isValidAdDisplayLabel, isAdPlacement, normalizeAdCommunicationType, parseAdDateInput, type AdCampaignRecord, type AdCommunicationType, type AdPlacement } from "@/lib/admin/adCampaign";
+import { adCampaignsOverlap, cleanAdDisplayLabel, formatAdDateInput, getAdCampaignStatus, isAdCommunicationType, isValidAdDestination, isValidAdDisplayLabel, isAdPlacement, normalizeAdCommunicationType, parseAdDateInput, type AdCampaignRecord, type AdCommunicationType, type AdPlacement } from "@/lib/admin/adCampaign";
 import { buildAdProjection, isCreativeStoredFor } from "@/lib/admin/adProjection";
 import { getAdminDb } from "@/lib/firebase/admin-app";
 import { assertIsAdminRequest, handleAdminAuthError } from "@/lib/firebase/adminAuth";
@@ -78,9 +78,7 @@ function mergeCampaign(current: CampaignData, body: Record<string, unknown>): Ca
   if (!candidate.name || !candidate.advertiser || !candidate.image_url ||
     (candidate.placement === "open" && (!Number.isInteger(frequency) || (frequency ?? -1) < 0))) return null;
   if (candidate.placement !== "open" && frequency !== null) return null;
-  if (candidate.destination_url) {
-    try { const url = new URL(candidate.destination_url); if (!["http:", "https:"].includes(url.protocol)) return null; } catch { return null; }
-  }
+  if (!isValidAdDestination(candidate.destination_url)) return null;
   return candidate;
 }
 

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  AD_APP_SCREENS,
+  adAppDestination,
+  adAppScreenOf,
   adCampaignsOverlap,
+  isValidAdDestination,
   createAdPlacementWrite,
   formatAdDateInput,
   getAdCampaignStatus,
@@ -36,8 +40,32 @@ test("requires an image before activating a campaign", () => {
 test("rejects an invalid click destination", () => {
   assert.equal(
     validateAdCampaign({ ...validCampaign, destinationUrl: "javascript:alert(1)" }),
-    "La destination doit être une URL http(s) valide.",
+    "La destination doit être une URL http(s) valide ou un écran de l’application.",
   );
+});
+
+test("accepts a listed app screen as click destination, and only those", () => {
+  const referral = adAppDestination("parrainageCommercantPage");
+  assert.equal(referral, "proxiplay://proxiplay.com/parrainageCommercantPage");
+  assert.equal(validateAdCampaign({ ...validCampaign, destinationUrl: referral }), null);
+  assert.equal(adAppScreenOf(referral), "parrainageCommercantPage");
+  for (const screen of AD_APP_SCREENS) {
+    assert.equal(adAppScreenOf(adAppDestination(screen.path)), screen.path);
+  }
+  // Unknown screen, other host, game link, extra path or query: refused.
+  for (const value of [
+    "proxiplay://proxiplay.com/adminPage",
+    "proxiplay://game/parrainageCommercantPage",
+    "proxiplay://proxiplay.com/parrainageCommercantPage/x",
+    "proxiplay://proxiplay.com/parrainageCommercantPage?x=1",
+    "proxiplay://proxiplay.com/",
+  ]) {
+    assert.equal(adAppScreenOf(value), null, value);
+    assert.equal(isValidAdDestination(value), false, value);
+  }
+  assert.equal(isValidAdDestination(""), true, "no action on tap");
+  assert.equal(isValidAdDestination("https://example.com/offre"), true);
+  assert.equal(adAppScreenOf("https://example.com/offre"), null);
 });
 
 test("accepts a zero opening frequency for every app opening", () => {

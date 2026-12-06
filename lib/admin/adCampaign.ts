@@ -215,23 +215,61 @@ export function adCampaignsOverlap(
   return leftStart.getTime() < rightEnd.getTime() && rightStart.getTime() < leftEnd.getTime();
 }
 
+// Click destination opening a screen of the app instead of a web page.
+// Stored as a link to the app's own scheme (host proxiplay.com, which the
+// Android app already accepts): an app version older than this choice hands
+// it to the phone, which reopens ProxiPlay on that screen; a newer one opens
+// the screen directly. Must stay in step with the app
+// (lib/utils/ad_destination.dart, kAdAppScreens).
+export const AD_APP_DESTINATION_PREFIX = "proxiplay://proxiplay.com/";
+export const AD_APP_SCREENS = [
+  { path: "parrainageCommercantPage", label: "Parrainage commerçant" },
+  { path: "parrainageJoueurPage", label: "Parrainage joueur" },
+  { path: "lotsJoueurPage", label: "Mes lots / gagnants" },
+  { path: "favorisJoueurPage", label: "Favoris" },
+  { path: "profilJoueurPage", label: "Profil" },
+] as const;
+export type AdAppScreen = (typeof AD_APP_SCREENS)[number]["path"];
+
+export function adAppDestination(screen: AdAppScreen): string {
+  return `${AD_APP_DESTINATION_PREFIX}${screen}`;
+}
+
+/** The app screen a destination opens, or null (web page, empty, unknown). */
+export function adAppScreenOf(value: unknown): AdAppScreen | null {
+  if (typeof value !== "string") return null;
+  const destination = value.trim();
+  if (!destination.startsWith(AD_APP_DESTINATION_PREFIX)) return null;
+  const path = destination.slice(AD_APP_DESTINATION_PREFIX.length);
+  return AD_APP_SCREENS.find((screen) => screen.path === path)?.path ?? null;
+}
+
+/** Empty (no action on tap), an http(s) page, or a listed app screen. */
+export function isValidAdDestination(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const destination = value.trim();
+  if (!destination) return true;
+  if (adAppScreenOf(destination)) return true;
+  try {
+    const url = new URL(destination);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export const AD_INVALID_DESTINATION_MESSAGE =
+  "La destination doit être une URL http(s) valide ou un écran de l’application.";
+
 export function validateAdCampaign(input: AdCampaignInput): string | null {
   const imageUrl = input.imageUrl.trim();
-  const destinationUrl = input.destinationUrl.trim();
 
   if (input.enabled && !imageUrl) {
     return "Une image est obligatoire pour activer une publicité.";
   }
 
-  if (destinationUrl) {
-    try {
-      const destination = new URL(destinationUrl);
-      if (destination.protocol !== "https:" && destination.protocol !== "http:") {
-        return "La destination doit être une URL http(s) valide.";
-      }
-    } catch {
-      return "La destination doit être une URL http(s) valide.";
-    }
+  if (!isValidAdDestination(input.destinationUrl)) {
+    return AD_INVALID_DESTINATION_MESSAGE;
   }
 
   if (input.startDate && input.endDate && input.endDate < input.startDate) {
