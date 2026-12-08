@@ -33,6 +33,7 @@ import { ProspectFields } from "@/components/admin/prospection/ProspectFields";
 import { ProspectBulkEmail } from "@/components/admin/prospection/ProspectBulkEmail";
 import { CityAutocomplete } from "@/components/admin/prospection/CityAutocomplete";
 import { ProspectionSettings } from "@/components/admin/prospection/ProspectionSettings";
+import { ProspectCsvImport } from "@/components/admin/prospection/ProspectCsvImport";
 import {
   emailRequest,
   type EnrichmentBatch,
@@ -720,6 +721,7 @@ export default function UnifiedProspectionPage({
               >
                 + Ajouter un prospect
               </button>
+              <ProspectCsvImport onImported={reload} />
             </div>
           </section>
           {companyPanel === "add" && (

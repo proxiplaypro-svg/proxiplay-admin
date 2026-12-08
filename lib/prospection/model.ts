@@ -62,6 +62,17 @@ export function parseFields(input: unknown): ProspectFields {
   if (converted && !/^[\w-]+$/.test(converted)) throw new ProspectError("Identifiant enseigne invalide.");
   return { ...data, google_rating: metric("google_rating", 5), google_user_rating_count: metric("google_user_rating_count", Number.MAX_SAFE_INTEGER, true), source: data.source || "manual", status: status as ProspectStatus, commercial_priority: commercial_priority as CommercialPriority, ...dates, latitude: coordinate("latitude", 90), longitude: coordinate("longitude", 180), converted_enseigne_id: converted };
 }
+// Plateformes partagees par de nombreux commerces (reseaux sociaux, annuaires,
+// livraison, reservation, liens Google) : leur domaine n'identifie personne.
+export const SHARED_WEBSITE_DOMAINS = [
+  "facebook.com", "fb.com", "fb.me", "instagram.com", "linktr.ee", "tiktok.com", "linkedin.com", "twitter.com", "x.com", "youtube.com",
+  "pagesjaunes.fr", "tripadvisor.fr", "tripadvisor.com", "thefork.fr", "lafourchette.com", "ubereats.com", "deliveroo.fr", "justeat.fr",
+  "planity.com", "doctolib.fr", "google.com", "google.fr", "goo.gl", "g.page", "business.site", "sites.google.com", "linkin.bio", "beacons.ai",
+] as const;
+export function isSharedWebsiteDomain(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+  return SHARED_WEBSITE_DOMAINS.some(domain => host === domain || host.endsWith(`.${domain}`));
+}
 export function identityKeys(data: Record<string, unknown>): string[] {
   const read = (...keys: string[]) => keys.map(key => data[key]).find(value => typeof value === "string" && value.trim()) as string | undefined;
   const keys: string[] = [];
@@ -75,7 +86,12 @@ export function identityKeys(data: Record<string, unknown>): string[] {
   }
   for (const key of ["email", "contact_email"]) { const email = read(key); if (email) keys.push(`email:${email.trim().toLowerCase()}`); }
   const website = read("website", "site_web_url");
-  if (website) { try { keys.push(`domain:${new URL(/^https?:\/\//i.test(website) ? website : `https://${website}`).hostname.toLowerCase().replace(/^www\./, "")}`); } catch { /* Invalid legacy URLs have no identity key. */ } }
+  if (website) {
+    try {
+      const host = new URL(/^https?:\/\//i.test(website) ? website : `https://${website}`).hostname.toLowerCase().replace(/^www\./, "");
+      if (!isSharedWebsiteDomain(host)) keys.push(`domain:${host}`);
+    } catch { /* Invalid legacy URLs have no identity key. */ }
+  }
   return [...new Set(keys)];
 }
 export function duplicateOf(candidate: Record<string, unknown>, entries: { id: string; kind: Duplicate["kind"]; data: Record<string, unknown> }[]): Duplicate | null {
