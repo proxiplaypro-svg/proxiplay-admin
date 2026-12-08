@@ -1,4 +1,4 @@
-# Campagnes QR
+# Campagnes QR (rubrique « Campagnes & liens »)
 
 Document du 10/11/2026, préparé localement. Rien n'est déployé et aucune
 campagne n'existe en production.
@@ -196,8 +196,9 @@ Tarif multirégion `eur3`, à confirmer sur la grille Google en vigueur.
   navigateur. Ces points sont vérifiés localement (émulateurs et Chrome).
   Sur l'Admin Preview, les routes QR lisent et écrivent la base de test.
 - **Les destinations autres que OneLink au démarrage à froid** : la
-  redirection de secours va vers OneLink le temps de la première lecture.
-  C'est sans effet pour `bus_dunkerque`, dont la destination est OneLink.
+  redirection de secours allait vers OneLink le temps de la première
+  lecture. Corrigé en décembre 2026, voir section 10, « Démarrage à froid
+  et redirection de secours ».
 
 ## 8. Mise en production du 11/11 (historique, voir section 9)
 
@@ -262,7 +263,8 @@ Aucun déploiement plus récent ni aucune modification locale ne serait écrasé
   code imprimé.
 - **Comptage en panne** : la redirection n'en dépend jamais. Firestore lent
   ou indisponible entraîne une redirection de secours vers
-  `https://onelink.to/jx4ee7`.
+  `https://onelink.to/jx4ee7` pour `/bus` (pour `/c/<chemin>`, voir
+  section 10).
 - **Données** : les documents `qr_campaigns`, `qr_campaign_slugs` et leurs
   sous-collections sont propres à cette fonctionnalité. Ils peuvent rester
   en place après un retour arrière, car aucune autre fonction ne les lit.
@@ -293,3 +295,165 @@ le projet `proxiplay-qr-preview`.
   `/api/public/qr/*` en production pour vérifier : chaque appel est compté.
   Vérifier `/admin/qr-campaigns` et `/api/admin/qr-campaigns` (401 attendu
   sans jeton), puis scanner une seule fois un QR imprimé.
+
+## 10. Campagnes & liens (décembre 2026)
+
+La rubrique « Campagnes QR » s'appelle désormais **« Campagnes & liens »**.
+Elle gère deux types de campagnes, avec la même URL publique, la même
+redirection et les mêmes compteurs :
+
+| Type | Usage | QR code |
+|---|---|---|
+| QR code (`kind: "qr"`) | bus, flyers, affiches, commerces | PNG 2048 px sur la fiche |
+| Lien cliquable (`kind: "link"`) | e-mails, SMS, réseaux sociaux | aucun (on copie le lien) |
+
+### Ce qui ne change pas
+
+- **Adresses** : `/admin/qr-campaigns`, `/api/admin/qr-campaigns`,
+  `/api/public/qr/[slug]`, `https://proxiplay.fr/bus` et
+  `https://proxiplay.fr/c/<chemin>`. Le site réécrit déjà `/c/:slug` : un
+  nouveau lien ne demande aucun déploiement du site.
+- **Données** : collections `qr_campaigns`, `qr_campaign_slugs`,
+  `hourly_stats` et `changes`, mêmes champs. La redirection lit toujours
+  un seul document et écrit une seule fois par ouverture.
+- **Bus Dunkerque** : son document n'a pas de champ `kind`. Il est lu
+  comme « QR code ».
+
+**Migration** : aucune. Les nouveaux champs sont facultatifs et ont une
+valeur par défaut à la lecture. Aucun document existant n'est réécrit.
+
+### Nouveaux champs (facultatifs) de `qr_campaigns/{id}`
+
+- `kind` : `"qr"` ou `"link"`. Absent, il vaut `"qr"`. Il ne change que
+  l'affichage.
+- `prospection_campaign` : nom d'une campagne de prospection (120
+  caractères au plus). `null` ou absent : aucun rattachement.
+- Nouveaux canaux : `email` (E-mail) et `sms` (SMS). Les anciens canaux
+  sont conservés.
+
+### Tableau
+
+Colonnes : campagne, type, canal, URL publique (bouton « Copier »),
+destination, statut, date de création, ouvertures.
+
+- **Ouvertures** = somme de `opens` depuis la création. Elle est calculée
+  par agrégation Firestore (`sum`, environ une lecture par tranche de
+  1 000 documents horaires), sans écriture supplémentaire.
+- Ce chiffre n'est **pas** un nombre de visiteurs uniques.
+- Un total illisible s'affiche « — », jamais 0.
+
+### Rattachement à la Prospection
+
+- **Lien entre les deux modules** : le champ facultatif « Nom de campagne »
+  de l'envoi groupé (Prospection), transmis à la fonction `prospectEmail`
+  (`campaignName`, déjà accepté par `batch_prepare` depuis le 02/11) et
+  enregistré dans `prospection_email_batches/{id}.campaign_name`.
+- **Côté campagne** : on saisit le même nom dans « Campagne de
+  prospection ». La fiche affiche alors, **à part des ouvertures** :
+  - les e-mails envoyés (éléments de lot « envoyé ») ;
+  - les prospects contactés (distincts) ;
+  - les réponses (statut actuel Répondu, RDV ou Client) ;
+  - les conversions (statut actuel Client ou enseigne rattachée).
+- **Lecture seule** : rien n'est écrit dans la Prospection.
+- **Plafonds** : 500 lots et 1 000 prospects lus. Au-delà, les chiffres
+  sont signalés comme minimaux.
+- **Aucune attribution** : une ouverture n'est jamais rattachée à un
+  prospect ni à un commerçant. Les ouvertures restent anonymes et
+  agrégées. Il n'y a pas de lien personnalisé par destinataire.
+  Attribuer des clics par commerçant demanderait un lien par destinataire
+  (donc un suivi individuel), une information des personnes et une
+  analyse RGPD. Ce n'est pas fait.
+
+### Robots, préchargements et passerelles de messagerie
+
+Pour éviter de fausser les chiffres, le système écarte certaines requêtes
+du comptage. Elles sont toujours redirigées et comptées à part
+(« Robots et aperçus écartés ») :
+
+- requêtes `HEAD` ;
+- navigateur non annoncé ;
+- robots connus et aperçus de liens (WhatsApp, Facebook, Slack, Telegram,
+  LinkedIn…) ;
+- en-têtes de préchargement (`Purpose`, `Sec-Purpose`, `X-Purpose`,
+  `X-Moz`) ;
+- **ajouté** : les passerelles de sécurité qui s'annoncent (Barracuda,
+  Mimecast, Proofpoint, Cisco IronPort, Google-Safety) et la vérification
+  de lien des applications Office (`ms-office`, `Microsoft Office …`) ;
+- une même origine (adresse et navigateur, empreinte en mémoire
+  seulement) revenue dans les 30 secondes.
+
+**Limites :**
+- Plusieurs passerelles, dont **Microsoft Defender Safe Links** et
+  certaines protections Gmail ou Apple, ouvrent les liens avec un
+  navigateur ordinaire, souvent depuis des adresses de centres de
+  données. Elles ne sont pas reconnaissables et **restent comptées**.
+  Pour un envoi à des adresses professionnelles, les ouvertures peuvent
+  donc dépasser les clics humains, surtout dans les minutes qui suivent
+  l'envoi.
+- Les aperçus de liens des messageries sont écartés quand ils
+  s'annoncent. Un aperçu qui se fait passer pour un navigateur est
+  compté.
+- Le filtre des rafales ne fusionne pas deux appareils différents, ni la
+  même personne au-delà de 30 secondes.
+- Aucun cookie, aucun fingerprinting stocké, aucun identifiant par
+  destinataire n'est ajouté. C'est le choix retenu, avec cette marge
+  d'erreur.
+
+### Démarrage à froid et redirection de secours
+
+Constat (production, 08/12/2026) : sur une instance qui démarre, la
+lecture de la campagne dépasse parfois 500 ms (jusqu'à 1,45 s observé). La
+redirection partait alors vers OneLink, quelle que soit la campagne : un
+commerçant cliquant sur un lien de prospection pouvait arriver sur le
+téléchargement de l'application joueurs.
+
+Correctif :
+
+| Situation | Attente maximale | Redirection |
+|---|---|---|
+| Destination en cache (moins de 60 s) | aucune | destination de la campagne |
+| Cache expiré, lecture lente ou en panne | 500 ms | dernière destination connue de la campagne |
+| Chemin jamais lu par l'instance | **2,5 s** (au lieu de 500 ms) | destination de la campagne dès que la lecture aboutit |
+| Chemin jamais lu, base en panne ou plus lente que 2,5 s | 2,5 s au plus (aucune si panne immédiate) | `/bus` : OneLink ; `/c/<chemin>` : **accueil du site**, jamais OneLink |
+
+- L'instance ne sait rien de la campagne tant que la lecture n'a pas
+  abouti : le repli ne peut donc pas dépendre de son type. Il dépend du
+  chemin. L'accueil du site sert à la fois les joueurs et les
+  commerçants ; c'est aussi la destination d'un chemin inconnu.
+- Une destination enregistrée invalide suit la même règle.
+- Après un délai dépassé ou une panne, les requêtes suivantes de la même
+  instance ne patientent plus pendant 10 s (repli immédiat), pour ne pas
+  ralentir tout le monde quand la base est vraiment en difficulté.
+- `/bus` : même destination qu'avant ; seule la première requête d'une
+  instance froide peut attendre jusqu'à 2,5 s au lieu de partir vers
+  OneLink après 500 ms, ce qui revient au même pour le voyageur.
+- Le comptage reste identique (repli signalé dans « Redirections de
+  secours »).
+
+### Exemple : « Prospection commerçants – décembre 2026 »
+
+| Champ | Valeur |
+|---|---|
+| Type | Lien cliquable |
+| Identifiant | `prospection_2026_12` |
+| Nom | Prospection commerçants – décembre 2026 |
+| Chemin | `prospection-dec26` |
+| Canal | E-mail |
+| Destination | `https://www.proxiplay.fr/solution-commercants/` |
+| Campagne de prospection | `Prospection décembre 2026` (même nom dans l'envoi groupé) |
+| **Lien à insérer dans les e-mails** | **`https://proxiplay.fr/c/prospection-dec26`** |
+
+Créée « À préparer », elle redirige déjà, mais ne compte les ouvertures
+qu'après son passage à « Active ».
+
+`https://proxiplay.fr/…` passe d'abord par une redirection 308 vers
+`https://www.proxiplay.fr/…` (réglage du site). Insérer directement
+`https://www.proxiplay.fr/c/prospection-dec26` évite ce détour ; les deux
+adresses aboutissent au même endroit et sont comptées de la même façon.
+
+### Politique de confidentialité
+
+Le paragraphe de la section 5 parle de « campagnes de communication (QR
+codes) ». Les liens envoyés par e-mail ou SMS utilisent le même mécanisme
+et la même mesure. **Il faut faire vérifier s'il faut citer explicitement
+les liens e-mail et SMS.** Ce point juridique n'est pas tranché ici.

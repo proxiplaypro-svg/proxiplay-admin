@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getQrDb } from "@/lib/qr/qrDb";
 import { assertIsAdminRequest, handleAdminAuthError } from "@/lib/firebase/adminAuth";
-import { qrCampaignErrorResponse, createQrCampaign, listQrCampaigns } from "@/lib/qr/qrCampaignAdmin";
+import {
+  qrCampaignErrorResponse,
+  createQrCampaign,
+  listProspectionCampaignNames,
+  listQrCampaignsWithTotals,
+} from "@/lib/qr/qrCampaignAdmin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +18,17 @@ function failure(error: unknown) {
 export async function GET(request: NextRequest) {
   try {
     await assertIsAdminRequest(request);
-    return NextResponse.json({ campaigns: await listQrCampaigns(getQrDb()) });
+    const db = getQrDb();
+    // Noms des campagnes de prospection : simple aide a la saisie ; leur
+    // lecture ne doit jamais empecher l'affichage des campagnes.
+    const [campaigns, prospectionCampaigns] = await Promise.all([
+      listQrCampaignsWithTotals(db),
+      listProspectionCampaignNames(db).catch((error: unknown) => {
+        console.error("[qr-campaigns] noms de prospection illisibles", error instanceof Error ? error.message : error);
+        return [] as string[];
+      }),
+    ]);
+    return NextResponse.json({ campaigns, prospectionCampaigns });
   } catch (error) {
     return failure(error);
   }

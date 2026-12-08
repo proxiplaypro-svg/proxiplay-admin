@@ -2,9 +2,13 @@
 // avant toute ecriture. Le comptage est renvoye sous forme de tache, que la
 // route confie a after() (next/server, waitUntil sur Vercel).
 //
-// Pannes : Firestore lent (au-dela de resolveTimeoutMs) ou indisponible ->
-// derniere destination connue de cette instance, sinon lien de
-// telechargement par defaut. Une erreur de comptage est journalisee sans
+// Pannes : Firestore lent ou indisponible -> derniere destination connue de
+// cette instance. Chemin jamais lu par l'instance (demarrage a froid) : la
+// premiere lecture est attendue jusqu'a coldResolveTimeoutMs (2,5 s), car le
+// repli ne connait pas la campagne ; s'il le faut quand meme, il depend du
+// chemin (qrSafeFallbackDestination) : OneLink pour /bus, accueil du site
+// pour /c/<chemin> (un lien de prospection n'envoie jamais un commercant
+// vers l'application joueurs). Une erreur de comptage est journalisee sans
 // donnee personnelle et n'a aucun effet sur l'utilisateur.
 
 import {
@@ -17,6 +21,7 @@ import {
   isQrCampaignLive,
   isQrCampaignStatus,
   isValidQrSlugFormat,
+  QR_VANITY_SLUGS,
   parisHourBucket,
   qrCounterIncrements,
   qrStatsDocId,
@@ -50,7 +55,10 @@ export type QrRedirectOptions = {
   store: QrRedirectStore;
   now?: () => Date;
   random?: () => number;
+  /** Attente de lecture quand l'instance connait deja une destination. */
   resolveTimeoutMs?: number;
+  /** Attente de la premiere lecture d'un chemin (aucune destination connue). */
+  coldResolveTimeoutMs?: number;
   cacheTtlMs?: number;
   writeTimeoutMs?: number;
   /** Plafond d'ecritures par instance et par jour (protection des couts). */
@@ -101,6 +109,15 @@ function redirectResponse(location: string): Response {
   });
 }
 
+/**
+ * Destination de secours quand la campagne est illisible ou invalide et
+ * qu'aucune destination n'est connue : OneLink pour les chemins courts
+ * historiques (QR des bus), accueil du site pour tout lien /c/<chemin>.
+ */
+export function qrSafeFallbackDestination(slug: string): string {
+  return QR_VANITY_SLUGS.includes(slug) ? DEFAULT_APP_DESTINATION : SITE_HOME_URL;
+}
+
 /** Cle ephemere d'une origine (jamais stockee ni journalisee). */
 export async function burstKey(slug: string, request: Request): Promise<string | null> {
   const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
@@ -115,6 +132,7 @@ export function createQrRedirectHandler(options: QrRedirectOptions) {
   const now = options.now ?? (() => new Date());
   const random = options.random ?? Math.random;
   const resolveTimeoutMs = options.resolveTimeoutMs ?? 500;
+  const coldResolveTimeoutMs = Math.max(resolveTimeoutMs, options.coldResolveTimeoutMs ?? 2_500);
   const cacheTtlMs = options.cacheTtlMs ?? 60_000;
   const writeTimeoutMs = options.writeTimeoutMs ?? 3_000;
   const dailyWriteCap = options.dailyWriteCap ?? 20_000;
@@ -140,13 +158,13 @@ export function createQrRedirectHandler(options: QrRedirectOptions) {
   const recent = new Map<string, number>();
   let writes = { day: "", count: 0 };
 
-  /** Cible utilisable, ou repli sur le lien de telechargement si invalide. */
+  /** Cible utilisable, ou repli selon le chemin si invalide. */
   function normalize(slug: string, target: QrRedirectTarget | null): { target: QrRedirectTarget | null; fallback: boolean } {
     if (!target) return { target: null, fallback: false };
     if (isAllowedQrDestination(target.destination) && isQrCampaignStatus(target.status)) return { target, fallback: false };
     log(`[qr] campagne ${slug} : destination ou statut invalide, repli`);
-    // Jamais suivie : lien de telechargement, compte hors campagne.
-    return { target: { campaignId: target.campaignId, destination: DEFAULT_APP_DESTINATION, status: "paused", launchAt: null }, fallback: true };
+    // Jamais suivie : destination de secours, comptee hors campagne.
+    return { target: { campaignId: target.campaignId, destination: qrSafeFallbackDestination(slug), status: "paused", launchAt: null }, fallback: true };
   }
 
   function lookup(slug: string): Promise<QrRedirectTarget | null> {
@@ -174,9 +192,9 @@ export function createQrRedirectHandler(options: QrRedirectOptions) {
   function fallbackFor(slug: string, pending?: Promise<QrRedirectTarget | null>): Resolved {
     const cached = cache.get(slug);
     if (cached?.target) return { target: cached.target, fallback: true };
-    // Chemin pas encore connu de cette instance : lien de telechargement ;
+    // Chemin pas encore connu de cette instance : secours selon le chemin ;
     // le comptage attendra la lecture en cours, s'il y en a une.
-    return { target: { campaignId: "", destination: DEFAULT_APP_DESTINATION, status: "paused", launchAt: null }, fallback: true, pending };
+    return { target: { campaignId: "", destination: qrSafeFallbackDestination(slug), status: "paused", launchAt: null }, fallback: true, pending };
   }
 
   async function resolve(slug: string): Promise<Resolved> {
@@ -185,8 +203,10 @@ export function createQrRedirectHandler(options: QrRedirectOptions) {
     if (cached && nowMs - cached.fetchedAt < cacheTtlMs) return { target: cached.target, fallback: cached.fallback };
     if ((degradedUntil.get(slug) ?? 0) > nowMs) return fallbackFor(slug, inflight.get(slug));
     const pending = lookup(slug);
+    // Sans destination connue, le repli serait approximatif : on attend plus.
+    const timeoutMs = cached ? resolveTimeoutMs : coldResolveTimeoutMs;
     try {
-      const target = await withTimeout(pending, resolveTimeoutMs);
+      const target = await withTimeout(pending, timeoutMs);
       return normalize(slug, target);
     } catch (error) {
       if (!(error instanceof TimeoutError)) return fallbackFor(slug);

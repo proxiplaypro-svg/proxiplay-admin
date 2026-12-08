@@ -86,15 +86,25 @@ try {
   live.server.kill();
 }
 
-// Base injoignable : la redirection ne l'attend pas (repli < 500 ms + marge).
+// Base injoignable : la premiere lecture d'un chemin est attendue 2,5 s au
+// plus (instance froide), puis repli immediat pendant 10 s.
 const down = await startServer(3108, "127.0.0.1:9");
 try {
   const results = await checkQrRedirect("http://127.0.0.1:3108/api/public/qr/bus", ONELINK);
   report.firestoreDown = results;
-  for (const result of results) {
+  results.forEach((result, index) => {
     assert.equal(result.status, 302);
     assert.equal(result.location, ONELINK);
-    assert.ok(result.elapsedMs < 2500, `repli trop lent : ${result.elapsedMs} ms`);
+    const limit = index === 0 ? 4000 : 1000;
+    assert.ok(result.elapsedMs < limit, `repli trop lent : ${result.elapsedMs} ms (requete ${index + 1})`);
+  });
+  // Lien /c/ sans base : accueil du site, jamais OneLink.
+  const link = await checkQrRedirect("http://127.0.0.1:3108/api/public/qr/prospection-dec26", "https://www.proxiplay.fr/");
+  report.firestoreDownLink = link;
+  for (const result of link) {
+    assert.equal(result.status, 302);
+    assert.equal(result.location, "https://www.proxiplay.fr/");
+    assert.ok(result.elapsedMs < 4000, `repli trop lent : ${result.elapsedMs} ms`);
   }
 } finally {
   down.server.kill();
