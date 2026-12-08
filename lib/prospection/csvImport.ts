@@ -50,7 +50,11 @@ const ALIASES: Record<string, string[]> = {
   address: ["adresse", "address", "adresse_complete"],
   segment: ["segment"],
 };
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Partie locale usuelle, domaine en labels alphanumeriques, extension alphabetique.
+const EMAIL = /^[a-z0-9](?:[a-z0-9._%+'-]{0,62}[a-z0-9_%+'-])?@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/;
+export function isImportableEmail(value: string): boolean {
+  return value.length <= 254 && EMAIL.test(value) && !value.includes("..");
+}
 
 function website(value: string) {
   const trimmed = value.trim();
@@ -81,7 +85,7 @@ export function csvToProspects(rows: string[][], options: { segments?: string[];
     const email = cell(row, "email").toLowerCase();
     if (!name) { issues.push({ line, name: "(sans nom)", reason: "Nom manquant" }); return; }
     if (name.length > 500) { issues.push({ line, name, reason: "Nom trop long" }); return; }
-    if (!EMAIL.test(email) || email.length > 500) { issues.push({ line, name, reason: "Email invalide ou manquant" }); return; }
+    if (!isImportableEmail(email)) { issues.push({ line, name, reason: "Email invalide ou manquant" }); return; }
     if (seen.has(email)) { issues.push({ line, name, reason: "Email en double dans le fichier" }); return; }
     seen.add(email);
     const address = cell(row, "address");

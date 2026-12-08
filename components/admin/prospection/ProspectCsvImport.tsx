@@ -4,8 +4,19 @@ import { prospectRequest } from "@/lib/prospection/client";
 import { CSV_MAX_ROWS, chunks, csvToProspects, parseCsv, type CsvIssue } from "@/lib/prospection/csvImport";
 import s from "@/app/admin/prospection/prospection.module.css";
 
-type ImportResponse = { created: string[]; skipped: { name: string; duplicate: { kind: string; reason: string } }[] };
-type Summary = { created: number; duplicates: number; failed: CsvIssue[] };
+type Duplicate = { kind: string; reason: string; name?: string };
+type ImportResponse = { created: string[]; skipped: { name: string; duplicate: Duplicate }[] };
+type Skipped = { name: string; detail: string };
+type Summary = { created: number; duplicates: Skipped[]; failed: CsvIssue[] };
+
+const KINDS: Record<string, string> = { client: "déjà client Proxiplay", prospect: "déjà prospect", ignored: "établissement ignoré" };
+const REASONS: Record<string, string> = { email: "même e-mail", phone: "même téléphone", domain: "même site web", address: "même nom et adresse", place: "même fiche Google" };
+export function describeDuplicate(duplicate: Duplicate): string {
+  const kind = KINDS[duplicate.kind] ?? "doublon";
+  const other = duplicate.name ? ` « ${duplicate.name} »` : "";
+  const reason = REASONS[duplicate.reason];
+  return `${kind}${other}${reason ? ` (${reason})` : ""}`;
+}
 
 export function ProspectCsvImport({ onImported }: { onImported: () => Promise<void> | void }) {
   const [open, setOpen] = useState(false);
@@ -39,20 +50,22 @@ export function ProspectCsvImport({ onImported }: { onImported: () => Promise<vo
 
   async function run() {
     setBusy(true); setError(""); setSummary(null);
-    const result: Summary = { created: 0, duplicates: 0, failed: [] };
+    const result: Summary = { created: 0, duplicates: [], failed: [] };
+    const skip = (response: ImportResponse) => {
+      result.created += response.created.length;
+      result.duplicates.push(...response.skipped.map(item => ({ name: item.name, detail: describeDuplicate(item.duplicate) })));
+    };
     try {
       const batches = chunks(preview.prospects);
       for (const [number, batch] of batches.entries()) {
         setProgress(`Lot ${number + 1} sur ${batches.length}…`);
         try {
-          const response = await prospectRequest<ImportResponse>("POST", { action: "import", selection: batch });
-          result.created += response.created.length; result.duplicates += response.skipped.length;
+          skip(await prospectRequest<ImportResponse>("POST", { action: "import", selection: batch }));
         } catch {
           // Une ligne rejetée ne doit pas bloquer les 49 autres : on isole la fautive.
           for (const prospect of batch) {
             try {
-              const response = await prospectRequest<ImportResponse>("POST", { action: "import", selection: [prospect] });
-              result.created += response.created.length; result.duplicates += response.skipped.length;
+              skip(await prospectRequest<ImportResponse>("POST", { action: "import", selection: [prospect] }));
             } catch (cause) { result.failed.push({ line: 0, name: prospect.name, reason: cause instanceof Error ? cause.message : "Refusé" }); }
           }
         }
@@ -113,10 +126,27 @@ export function ProspectCsvImport({ onImported }: { onImported: () => Promise<vo
             </div>
           )}
           {summary && (
-            <p role="status">
-              {summary.created} prospect(s) créé(s), {summary.duplicates} doublon(s) écarté(s)
-              {summary.failed.length ? `, ${summary.failed.length} refusé(s) (${summary.failed.slice(0, 3).map(item => `${item.name} : ${item.reason}`).join(" ; ")})` : ""}.
-            </p>
+            <div role="status">
+              <p>
+                {summary.created} prospect(s) créé(s), {summary.duplicates.length} doublon(s) écarté(s)
+                {summary.failed.length ? `, ${summary.failed.length} refusé(s)` : ""}.
+              </p>
+              {summary.duplicates.length > 0 && (
+                <details open={summary.duplicates.length <= 10}>
+                  <summary>Doublons écartés ({summary.duplicates.length})</summary>
+                  <ul>
+                    {summary.duplicates.slice(0, 200).map((item, index) => <li key={index}>{item.name} : {item.detail}</li>)}
+                    {summary.duplicates.length > 200 && <li>… et {summary.duplicates.length - 200} autre(s).</li>}
+                  </ul>
+                </details>
+              )}
+              {summary.failed.length > 0 && (
+                <ul>
+                  {summary.failed.slice(0, 20).map((item, index) => <li key={index}>{item.name} : refusé ({item.reason})</li>)}
+                  {summary.failed.length > 20 && <li>… et {summary.failed.length - 20} autre(s).</li>}
+                </ul>
+              )}
+            </div>
           )}
         </section>
       )}
