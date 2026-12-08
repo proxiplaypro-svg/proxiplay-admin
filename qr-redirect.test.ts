@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { DEFAULT_APP_DESTINATION } from "@/lib/admin/qrCampaigns";
-import { createQrRedirectHandler, type QrHourlyIncrement, type QrRedirectStore, type QrRedirectTarget } from "@/lib/qr/qrRedirect";
+import { createQrRedirectHandler, qrSafeFallbackDestination, type QrHourlyIncrement, type QrRedirectStore, type QrRedirectTarget } from "@/lib/qr/qrRedirect";
 
 const UA = {
   iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
@@ -10,6 +10,7 @@ const UA = {
   desktop: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36",
 };
 const BUS: QrRedirectTarget = { campaignId: "bus_dunkerque", destination: "https://onelink.to/jx4ee7", status: "active", launchAt: null };
+const PROSPECTION: QrRedirectTarget = { campaignId: "prospection_dec26", destination: "https://www.proxiplay.fr/solution-commercants/", status: "active", launchAt: null };
 
 function fakeStore(targets: Record<string, QrRedirectTarget | null>) {
   const writes: QrHourlyIncrement[] = [];
@@ -42,7 +43,7 @@ function setup(targets: Record<string, QrRedirectTarget | null> = { bus: BUS }, 
   const logs: string[] = [];
   let clock = new Date("2026-12-01T07:15:00Z").getTime();
   const handler = createQrRedirectHandler({
-    store: fake.store, now: () => new Date(clock), random: () => 0.6, resolveTimeoutMs: 50, writeTimeoutMs: 50,
+    store: fake.store, now: () => new Date(clock), random: () => 0.6, resolveTimeoutMs: 50, coldResolveTimeoutMs: 100, writeTimeoutMs: 50,
     log: (message) => logs.push(message), ...extra,
   });
   return { ...fake, handler, logs, advance: (ms: number) => { clock += ms; } };
@@ -91,12 +92,13 @@ test("écriture Firestore en échec ou trop lente : l'utilisateur est redirigé,
   assert.doesNotMatch(logs.join(" "), /10\.0\.1|Mozilla/);
 });
 
-test("lecture lente sans cache (instance froide) : lien de secours immédiat, comptage différé après la réponse", async () => {
+test("lecture très lente sans cache (instance froide) : secours après le délai de première lecture, comptage différé", async () => {
   const { handler, state, writes } = setup();
   state.readDelayMs = 300;
   const started = Date.now();
   const result = await handler.handle(request(UA.iphone, { ip: "10.0.2.1" }), "bus");
-  assert.ok(Date.now() - started < 250, "la redirection n'attend pas Firestore");
+  const waited = Date.now() - started;
+  assert.ok(waited >= 90 && waited < 250, `attente bornée au délai de première lecture (${waited} ms)`);
   assert.equal(result.response.headers.get("location"), DEFAULT_APP_DESTINATION);
   assert.equal(result.fallback, true);
   assert.equal(result.outcome, "deferred");
@@ -105,6 +107,52 @@ test("lecture lente sans cache (instance froide) : lien de secours immédiat, co
   // Compte une fois la lecture terminee, repli signale.
   assert.deepEqual(writes.map((write) => [write.campaignId, write.increments]),
     [["bus_dunkerque", { opens: 1, ios: 1, fallback_redirects: 1 }]]);
+});
+
+test("instance froide, lecture plus lente que 500 ms mais dans le délai de première lecture : bonne destination, comptée", async () => {
+  const { handler, state, writes } = setup({ "prospection-dec26": PROSPECTION });
+  state.readDelayMs = 70; // > resolveTimeoutMs (50), < coldResolveTimeoutMs (100)
+  const result = await handler.handle(request(UA.iphone, { ip: "10.0.2.5" }), "prospection-dec26");
+  assert.equal(result.response.headers.get("location"), "https://www.proxiplay.fr/solution-commercants/");
+  assert.equal(result.fallback, false);
+  assert.equal(result.outcome, "counted");
+  await result.task?.();
+  assert.deepEqual(writes.map((write) => [write.campaignId, write.increments]), [["prospection_dec26", { opens: 1, ios: 1 }]]);
+});
+
+test("instance chaude, lecture lente : attente courte, dernière destination connue", async () => {
+  const { handler, state, advance } = setup({ "prospection-dec26": PROSPECTION }, { cacheTtlMs: 1000 });
+  await handler.handle(request(UA.iphone, { ip: "10.0.2.6" }), "prospection-dec26");
+  advance(2000);
+  state.readDelayMs = 300;
+  const started = Date.now();
+  const result = await handler.handle(request(UA.iphone, { ip: "10.0.2.7" }), "prospection-dec26");
+  assert.ok(Date.now() - started < 90, "délai court : une destination exacte est déjà connue");
+  assert.equal(result.response.headers.get("location"), "https://www.proxiplay.fr/solution-commercants/");
+  assert.equal(result.fallback, true);
+});
+
+test("lien /c/ illisible sans cache : accueil du site, jamais l'application joueurs ; /bus garde OneLink", async () => {
+  assert.equal(qrSafeFallbackDestination("bus"), DEFAULT_APP_DESTINATION);
+  assert.equal(qrSafeFallbackDestination("prospection-dec26"), "https://www.proxiplay.fr/");
+  for (const failure of ["error", "slow"] as const) {
+    const { handler, state, writes } = setup({ "prospection-dec26": PROSPECTION });
+    if (failure === "error") state.readError = true; else state.readDelayMs = 300;
+    const result = await handler.handle(request(UA.iphone, { ip: "10.0.2.8" }), "prospection-dec26");
+    assert.equal(result.response.headers.get("location"), "https://www.proxiplay.fr/", failure);
+    assert.notEqual(result.response.headers.get("location"), DEFAULT_APP_DESTINATION);
+    assert.equal(result.fallback, true);
+    await result.task?.();
+    // Lecture lente : comptée une fois terminée, repli signalé ; panne : rien.
+    assert.deepEqual(writes.map((write) => write.increments),
+      failure === "slow" ? [{ opens: 1, ios: 1, fallback_redirects: 1 }] : []);
+  }
+});
+
+test("destination enregistrée invalide d'un lien /c/ : accueil du site", async () => {
+  const { handler } = setup({ "prospection-dec26": { ...PROSPECTION, destination: "https://evil.example/" } });
+  const result = await handler.handle(request(UA.iphone), "prospection-dec26");
+  assert.equal(result.response.headers.get("location"), "https://www.proxiplay.fr/");
 });
 
 test("lecture en panne sans cache : lien de secours immédiat, rien à compter", async () => {

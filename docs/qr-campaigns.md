@@ -196,8 +196,9 @@ Tarif multirégion `eur3`, à confirmer sur la grille Google en vigueur.
   navigateur. Ces points sont vérifiés localement (émulateurs et Chrome).
   Sur l'Admin Preview, les routes QR lisent et écrivent la base de test.
 - **Les destinations autres que OneLink au démarrage à froid** : la
-  redirection de secours va vers OneLink le temps de la première lecture.
-  C'est sans effet pour `bus_dunkerque`, dont la destination est OneLink.
+  redirection de secours allait vers OneLink le temps de la première
+  lecture. Corrigé en décembre 2026, voir section 10, « Démarrage à froid
+  et redirection de secours ».
 
 ## 8. Mise en production du 11/11 (historique, voir section 9)
 
@@ -262,7 +263,8 @@ Aucun déploiement plus récent ni aucune modification locale ne serait écrasé
   code imprimé.
 - **Comptage en panne** : la redirection n'en dépend jamais. Firestore lent
   ou indisponible entraîne une redirection de secours vers
-  `https://onelink.to/jx4ee7`.
+  `https://onelink.to/jx4ee7` pour `/bus` (pour `/c/<chemin>`, voir
+  section 10).
 - **Données** : les documents `qr_campaigns`, `qr_campaign_slugs` et leurs
   sous-collections sont propres à cette fonctionnalité. Ils peuvent rester
   en place après un retour arrière, car aucune autre fonction ne les lit.
@@ -397,6 +399,37 @@ du comptage. Elles sont toujours redirigées et comptées à part
   destinataire n'est ajouté. C'est le choix retenu, avec cette marge
   d'erreur.
 
+### Démarrage à froid et redirection de secours
+
+Constat (production, 08/12/2026) : sur une instance qui démarre, la
+lecture de la campagne dépasse parfois 500 ms (jusqu'à 1,45 s observé). La
+redirection partait alors vers OneLink, quelle que soit la campagne : un
+commerçant cliquant sur un lien de prospection pouvait arriver sur le
+téléchargement de l'application joueurs.
+
+Correctif :
+
+| Situation | Attente maximale | Redirection |
+|---|---|---|
+| Destination en cache (moins de 60 s) | aucune | destination de la campagne |
+| Cache expiré, lecture lente ou en panne | 500 ms | dernière destination connue de la campagne |
+| Chemin jamais lu par l'instance | **2,5 s** (au lieu de 500 ms) | destination de la campagne dès que la lecture aboutit |
+| Chemin jamais lu, base en panne ou plus lente que 2,5 s | 2,5 s au plus (aucune si panne immédiate) | `/bus` : OneLink ; `/c/<chemin>` : **accueil du site**, jamais OneLink |
+
+- L'instance ne sait rien de la campagne tant que la lecture n'a pas
+  abouti : le repli ne peut donc pas dépendre de son type. Il dépend du
+  chemin. L'accueil du site sert à la fois les joueurs et les
+  commerçants ; c'est aussi la destination d'un chemin inconnu.
+- Une destination enregistrée invalide suit la même règle.
+- Après un délai dépassé ou une panne, les requêtes suivantes de la même
+  instance ne patientent plus pendant 10 s (repli immédiat), pour ne pas
+  ralentir tout le monde quand la base est vraiment en difficulté.
+- `/bus` : même destination qu'avant ; seule la première requête d'une
+  instance froide peut attendre jusqu'à 2,5 s au lieu de partir vers
+  OneLink après 500 ms, ce qui revient au même pour le voyageur.
+- Le comptage reste identique (repli signalé dans « Redirections de
+  secours »).
+
 ### Exemple : « Prospection commerçants – décembre 2026 »
 
 | Champ | Valeur |
@@ -412,6 +445,11 @@ du comptage. Elles sont toujours redirigées et comptées à part
 
 Créée « À préparer », elle redirige déjà, mais ne compte les ouvertures
 qu'après son passage à « Active ».
+
+`https://proxiplay.fr/…` passe d'abord par une redirection 308 vers
+`https://www.proxiplay.fr/…` (réglage du site). Insérer directement
+`https://www.proxiplay.fr/c/prospection-dec26` évite ce détour ; les deux
+adresses aboutissent au même endroit et sont comptées de la même façon.
 
 ### Politique de confidentialité
 

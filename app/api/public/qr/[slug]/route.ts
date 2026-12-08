@@ -24,6 +24,7 @@ const isProduction = process.env.VERCEL_ENV === "production";
 const debugHeaders = !isProduction && process.env.QR_DEBUG_HEADERS === "1";
 
 // Une instance par processus : cache des destinations (60 s) et plafonds.
+// Premiere lecture d'un chemin attendue jusqu'a 2,5 s (defaut du handler).
 // QR_BURST_WINDOW_MS=0 desactive la protection contre les rafales si
 // l'adresse d'origine n'est pas transmise fidelement par la reecriture.
 const handler = createQrRedirectHandler({

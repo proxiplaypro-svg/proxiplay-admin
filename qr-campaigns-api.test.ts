@@ -324,7 +324,8 @@ test("redirection : une destination malveillante écrite directement en base n'e
   await createLink();
   await db.doc("qr_campaign_slugs/prospection-dec26").update({ destination_url: "https://evil.example/", status: "active" });
   const result = await open(await handlerFor(), "prospection-dec26", "10.4.0.1");
-  assert.equal(result.response.headers.get("location"), "https://onelink.to/jx4ee7");
+  // Lien /c/ : repli sur l'accueil du site, jamais l'application joueurs.
+  assert.equal(result.response.headers.get("location"), "https://www.proxiplay.fr/");
   assert.equal(result.fallback, true);
   const unknown = await open(await handlerFor(), "inconnu", "10.4.0.2");
   assert.equal(unknown.response.headers.get("location"), "https://www.proxiplay.fr/");
