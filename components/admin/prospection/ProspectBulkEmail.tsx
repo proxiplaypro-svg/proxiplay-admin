@@ -42,6 +42,7 @@ export function ProspectBulkEmail({
   const [mode, setMode] = useState<"group" | "personal">("group"),
     [subject, setSubject] = useState(""),
     [body, setBody] = useState(""),
+    [campaignName, setCampaignName] = useState(""),
     [batch, setBatch] = useState<Batch | null>(null),
     [busy, setBusy] = useState(false),
     [confirm, setConfirm] = useState(false),
@@ -70,6 +71,8 @@ export function ProspectBulkEmail({
         subject,
         body,
         personalized: mode === "personal",
+        // Facultatif : relie ce lot a une campagne de « Campagnes & liens ».
+        ...(campaignName.trim() ? { campaignName: campaignName.trim() } : {}),
       });
       setBatch(r.batch);
       setConfirm(false);
@@ -154,6 +157,19 @@ export function ProspectBulkEmail({
           onChange={(e) => setBody(e.target.value)}
         />
       </label>
+      <label>
+        Nom de campagne (facultatif)
+        <input
+          value={campaignName}
+          maxLength={120}
+          placeholder="ex. Prospection décembre 2026"
+          onChange={(e) => setCampaignName(e.target.value)}
+        />
+      </label>
+      <span className={s.muted}>
+        Le même nom, saisi dans « Campagnes &amp; liens », affiche les envois,
+        réponses et conversions à côté des ouvertures du lien.
+      </span>
       <button
         className={s.primary}
         disabled={
