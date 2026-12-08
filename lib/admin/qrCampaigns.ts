@@ -1,4 +1,7 @@
-// Campagnes QR (bus, flyers, affiches, commerces, reseaux sociaux).
+// Campagnes & liens (ex-« Campagnes QR ») : QR codes (bus, flyers, affiches,
+// commerces) et liens cliquables (e-mail, SMS, reseaux sociaux). Les noms
+// techniques (collections qr_*, routes /qr-campaigns, /api/public/qr) sont
+// conserves pour ne casser ni les URL ni les compteurs existants.
 //
 // Parcours : QR -> https://proxiplay.fr/<chemin> -> reecriture Vercel du site
 // vers la route publique de l'Admin (/api/public/qr/<chemin>) -> 302 immediat
@@ -54,7 +57,7 @@ export const QR_STATUS_LABELS: Record<QrCampaignStatus, string> = {
   archived: "Archivée",
 };
 
-export const QR_CAMPAIGN_CHANNELS = ["bus", "flyer", "affiche", "commerce", "reseaux_sociaux", "autre"] as const;
+export const QR_CAMPAIGN_CHANNELS = ["bus", "flyer", "affiche", "commerce", "email", "sms", "reseaux_sociaux", "autre"] as const;
 export type QrCampaignChannel = (typeof QR_CAMPAIGN_CHANNELS)[number];
 
 export const QR_CHANNEL_LABELS: Record<QrCampaignChannel, string> = {
@@ -62,9 +65,61 @@ export const QR_CHANNEL_LABELS: Record<QrCampaignChannel, string> = {
   flyer: "Flyers",
   affiche: "Affiches",
   commerce: "Commerces partenaires",
+  email: "E-mail",
+  sms: "SMS",
   reseaux_sociaux: "Réseaux sociaux",
   autre: "Autre",
 };
+
+/**
+ * Type de campagne (« Campagnes & liens ») : QR code imprime ou lien
+ * cliquable (e-mail, SMS, reseaux sociaux). Meme URL publique, meme
+ * redirection, memes compteurs : le type ne change que la presentation
+ * (le QR code n'est propose que pour une campagne « qr »). Champ absent
+ * (campagnes creees avant ce module, dont bus_dunkerque) : « qr ».
+ */
+export const QR_CAMPAIGN_KINDS = ["qr", "link"] as const;
+export type QrCampaignKind = (typeof QR_CAMPAIGN_KINDS)[number];
+
+export const QR_KIND_LABELS: Record<QrCampaignKind, string> = {
+  qr: "QR code",
+  link: "Lien cliquable",
+};
+
+export function isQrCampaignKind(value: unknown): value is QrCampaignKind {
+  return typeof value === "string" && (QR_CAMPAIGN_KINDS as readonly string[]).includes(value);
+}
+
+/** Lecture tolerante : tout ce qui n'est pas « link » est un QR code. */
+export function qrCampaignKindOf(value: unknown): QrCampaignKind {
+  return value === "link" ? "link" : "qr";
+}
+
+/**
+ * Rattachement facultatif a une campagne de prospection : le nom saisi dans
+ * l'envoi groupe du module Prospection (champ campaign_name des lots
+ * prospection_email_batches). Une ligne, 120 caracteres au plus.
+ */
+export const PROSPECTION_CAMPAIGN_NAME_MAX = 120;
+
+/** Nom normalise (espaces reduits), ou null si vide. */
+export function normalizeProspectionCampaignName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.replace(/\s+/g, " ").trim();
+  return name || null;
+}
+
+/** Message d'erreur, ou null si la valeur est acceptable (vide compris). */
+export function validateProspectionCampaignName(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string") return "Campagne de prospection invalide.";
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) return "Campagne de prospection invalide.";
+  const name = normalizeProspectionCampaignName(value) ?? "";
+  if (name.length > PROSPECTION_CAMPAIGN_NAME_MAX) {
+    return `Campagne de prospection : ${PROSPECTION_CAMPAIGN_NAME_MAX} caractères au plus.`;
+  }
+  return null;
+}
 
 /** Destinations autorisees : https, sans identifiants ni port. */
 export const QR_ALLOWED_DESTINATION_HOSTS: readonly string[] = [
@@ -148,6 +203,17 @@ export function classifyQrDevice(userAgent: string | null | undefined): QrDevice
 const AUTOMATED_AGENT = /bot\b|bot\/|crawler|spider|crawl|slurp|preview|facebookexternalhit|facebot|whatsapp|telegrambot|slackbot|discordbot|twitterbot|linkedinbot|skypeuripreview|embedly|pinterest|vkshare|w3c_validator|headlesschrome|python-requests|curl\/|wget\/|okhttp|go-http-client|axios\/|node-fetch|httpclient|java\//i;
 
 /**
+ * Liens envoyes par e-mail : passerelles de securite des messageries qui
+ * ouvrent les liens avant le destinataire, quand elles s'annoncent
+ * (Barracuda, Mimecast, Proofpoint, Cisco IronPort), et verification de
+ * lien des applications Office (« ms-office », « Microsoft Office … »),
+ * qui precede l'ouverture dans le navigateur. LIMITE : beaucoup de
+ * passerelles (dont Microsoft Defender Safe Links) se presentent comme un
+ * navigateur ordinaire et restent comptees ; voir docs/qr-campaigns.md.
+ */
+const EMAIL_SCANNER_AGENT = /barracuda|mimecast|proofpoint|ironport|ms-office|microsoft office|google-safety/i;
+
+/**
  * Requetes ecartees du comptage (toujours redirigees) : robots, apercus de
  * liens, prechargements. Renvoie la raison, ou null pour une ouverture.
  */
@@ -162,7 +228,7 @@ export function automatedQrRequestReason(input: {
   if (input.method.toUpperCase() === "HEAD") return "head";
   const ua = (input.userAgent ?? "").trim();
   if (!ua) return "missing_agent";
-  if (AUTOMATED_AGENT.test(ua)) return "bot";
+  if (AUTOMATED_AGENT.test(ua) || EMAIL_SCANNER_AGENT.test(ua)) return "bot";
   const purposes = [input.purpose, input.secPurpose, input.xPurpose, input.xMoz]
     .map((value) => (value ?? "").toLowerCase());
   if (purposes.some((value) => value.includes("prefetch") || value.includes("prerender") || value.includes("preview"))) {

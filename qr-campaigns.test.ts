@@ -157,3 +157,83 @@ test("Preview : la base de production n'est jamais utilisée pour les campagnes 
   assert.ok(isolated.kind === "isolated" && isolated.privateKey.includes("\nabc\n"));
   assert.throws(() => resolveQrDatabaseTarget({ VERCEL_ENV: "preview", QR_FIREBASE_PROJECT_ID: "proxiplay-qr-preview" }), QrDatabaseUnavailableError);
 });
+
+// --- Campagnes & liens -------------------------------------------------------
+import {
+  QR_CAMPAIGN_CHANNELS,
+  QR_CHANNEL_LABELS,
+  QR_KIND_LABELS,
+  isQrCampaignKind,
+  normalizeProspectionCampaignName,
+  qrCampaignKindOf,
+  validateProspectionCampaignName,
+} from "@/lib/admin/qrCampaigns";
+
+test("types : QR code ou lien cliquable ; une campagne sans type (bus_dunkerque) reste un QR code", () => {
+  assert.equal(isQrCampaignKind("qr"), true);
+  assert.equal(isQrCampaignKind("link"), true);
+  for (const bad of ["QR", "lien", "", null, undefined, 1]) assert.equal(isQrCampaignKind(bad), false, String(bad));
+  assert.equal(qrCampaignKindOf(undefined), "qr");
+  assert.equal(qrCampaignKindOf(null), "qr");
+  assert.equal(qrCampaignKindOf("bizarre"), "qr");
+  assert.equal(qrCampaignKindOf("link"), "link");
+  assert.deepEqual(QR_KIND_LABELS, { qr: "QR code", link: "Lien cliquable" });
+});
+
+test("canaux : e-mail et SMS ajoutés, anciens canaux conservés (aucune campagne existante n'est invalidée)", () => {
+  for (const legacy of ["bus", "flyer", "affiche", "commerce", "reseaux_sociaux", "autre"]) {
+    assert.ok((QR_CAMPAIGN_CHANNELS as readonly string[]).includes(legacy), legacy);
+  }
+  assert.equal(QR_CHANNEL_LABELS.email, "E-mail");
+  assert.equal(QR_CHANNEL_LABELS.sms, "SMS");
+});
+
+test("campagne de prospection : facultative, une ligne, 120 caractères au plus", () => {
+  for (const ok of [null, undefined, "", "Prospection commerçants – décembre 2026", "a".repeat(120)]) {
+    assert.equal(validateProspectionCampaignName(ok), null, String(ok));
+  }
+  for (const bad of ["a".repeat(121), 12, { name: "x" }, "nom\u0000caché"]) {
+    assert.notEqual(validateProspectionCampaignName(bad), null, String(bad));
+  }
+  assert.equal(normalizeProspectionCampaignName("  Prospection   décembre \n 2026 "), "Prospection décembre 2026");
+  assert.equal(normalizeProspectionCampaignName("   "), null);
+  assert.equal(normalizeProspectionCampaignName(undefined), null);
+});
+
+test("liens par e-mail : passerelles de sécurité annoncées écartées, vrais clients de messagerie comptés", () => {
+  const base = { method: "GET", userAgent: UA.iphone };
+  for (const scanner of [
+    "Mozilla/5.0 (compatible; Barracuda Sentinel)",
+    "Mimecast/1.0 URL Protect",
+    "Proofpoint URL Defense",
+    "Cisco IronPort Web Security",
+    "Microsoft Office/16.0 (Windows NT 10.0; Microsoft Outlook 16.0.17126; Pro)",
+    "Mozilla/4.0 (compatible; ms-office; MSOffice 16)",
+    "Google-Safety",
+  ]) {
+    assert.equal(automatedQrRequestReason({ ...base, userAgent: scanner }), "bot", scanner);
+  }
+  for (const person of [
+    UA.iphone, UA.android, UA.samsung, UA.desktop,
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Edg/124.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/317.0 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:125.0) Gecko/20100101 Firefox/125.0",
+  ]) {
+    assert.equal(automatedQrRequestReason({ ...base, userAgent: person }), null, person);
+  }
+});
+
+test("lien de prospection : destination du site acceptée, redirections malveillantes refusées", () => {
+  assert.equal(validateQrDestination("https://www.proxiplay.fr/solution-commercants/"), null);
+  assert.equal(validateQrDestination("https://proxiplay.fr/solution-commercants/#formulaire-commercant"), null);
+  for (const bad of ["https://proxiplay.fr.evil.example/", "https://evil.example/?next=https://www.proxiplay.fr/",
+    "data:text/html,<script>alert(1)</script>", "https://www.proxiplay.fr@evil.example/", "https://xn--proxiplay-7ua.fr/"]) {
+    assert.notEqual(validateQrDestination(bad), null, bad);
+  }
+});
+
+test("URL courte d'une campagne de prospection : /c/<chemin>, indépendante de la destination", () => {
+  assert.equal(validateQrSlug("prospection-dec26"), null);
+  assert.equal(qrPublicUrl("prospection-dec26"), "https://proxiplay.fr/c/prospection-dec26");
+});
