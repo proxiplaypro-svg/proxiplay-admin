@@ -56,7 +56,7 @@ test("la fiche génère le QR depuis l'URL publique, jamais depuis la destinatio
   assert.match(page, /download=\{`qr-\$\{campaign\.id\}-\$\{QR_PNG_SIZE\}px\.png`\}/);
 });
 
-test("la rubrique Campagnes QR est dans le groupe Communication", () => {
+test("la rubrique Campagnes & liens est dans le groupe Communication, à la même adresse", () => {
   const sidebar = readFileSync("components/admin/Sidebar.tsx", "utf8");
-  assert.match(sidebar, /label: "Communication"[\s\S]{0,300}\{ href: "\/admin\/qr-campaigns", label: "Campagnes QR"/);
+  assert.match(sidebar, /label: "Communication"[\s\S]{0,300}\{ href: "\/admin\/qr-campaigns", label: "Campagnes & liens"/);
 });
