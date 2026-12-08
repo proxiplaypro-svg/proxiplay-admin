@@ -3,7 +3,7 @@
 // transaction, la campagne et sa fiche de chemin (lue par la redirection),
 // et journalise les changements de nom, statut, destination et lancement.
 
-import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
+import { AggregateField, FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
 import {
   QR_CAMPAIGNS_COLLECTION,
   QR_CAMPAIGN_CHANGES_SUBCOLLECTION,
@@ -11,14 +11,19 @@ import {
   QR_HOURLY_STATS_SUBCOLLECTION,
   aggregateQrStats,
   isQrCampaignChannel,
+  isQrCampaignKind,
   isQrCampaignStatus,
   isValidQrCampaignId,
   listDayKeys,
+  normalizeProspectionCampaignName,
   parseParisDateTimeInput,
+  qrCampaignKindOf,
   qrPublicUrl,
   validateQrDestination,
+  validateProspectionCampaignName,
   validateQrSlug,
   type QrCampaignChannel,
+  type QrCampaignKind,
   type QrCampaignStats,
   type QrCampaignStatus,
   type QrHourlyStatsDoc,
@@ -32,6 +37,10 @@ export type QrCampaignView = {
   destinationUrl: string;
   status: QrCampaignStatus;
   channel: QrCampaignChannel;
+  /** « qr » (QR code imprime) ou « link » (lien cliquable). */
+  kind: QrCampaignKind;
+  /** Nom de la campagne de prospection rattachee (facultatif). */
+  prospectionCampaign: string | null;
   launchAt: string | null;
   createdAt: string | null;
   updatedAt: string | null;
@@ -64,6 +73,8 @@ export function toQrCampaignView(id: string, data: Record<string, unknown>): QrC
     destinationUrl: text(data.destination_url),
     status: isQrCampaignStatus(data.status) ? data.status : "draft",
     channel: isQrCampaignChannel(data.channel) ? data.channel : "autre",
+    kind: qrCampaignKindOf(data.kind),
+    prospectionCampaign: normalizeProspectionCampaignName(data.prospection_campaign),
     launchAt: iso(data.launch_at),
     createdAt: iso(data.created_at),
     updatedAt: iso(data.updated_at),
@@ -81,6 +92,17 @@ function readDestination(value: unknown): string {
   const error = validateQrDestination(value);
   if (error) throw new QrCampaignError(400, error);
   return text(value);
+}
+
+function readKind(value: unknown): QrCampaignKind {
+  if (!isQrCampaignKind(value)) throw new QrCampaignError(400, "Type invalide : QR code ou lien cliquable.");
+  return value;
+}
+
+function readProspectionCampaign(value: unknown): string | null {
+  const error = validateProspectionCampaignName(value);
+  if (error) throw new QrCampaignError(400, error);
+  return normalizeProspectionCampaignName(value);
 }
 
 function readLaunchAt(value: unknown): Timestamp | null {
@@ -113,6 +135,9 @@ export async function createQrCampaign(db: Firestore, body: Record<string, unkno
   const name = readName(body.name);
   const destination = readDestination(body.destinationUrl);
   const channel = isQrCampaignChannel(body.channel) ? body.channel : "autre";
+  // Sans type : QR code, comme avant ce module (compatibilite des appels existants).
+  const kind = body.kind === undefined ? "qr" : readKind(body.kind);
+  const prospectionCampaign = readProspectionCampaign(body.prospectionCampaign);
   // Une campagne est toujours creee « a preparer » : l'activation est un
   // geste distinct, apres verification.
   const status: QrCampaignStatus = "draft";
@@ -126,12 +151,15 @@ export async function createQrCampaign(db: Firestore, body: Record<string, unkno
     if (slugDoc.exists) throw new QrCampaignError(409, "Ce chemin est déjà utilisé par une autre campagne.");
     const now = FieldValue.serverTimestamp();
     tx.create(campaignRef, {
-      name, slug, destination_url: destination, status, channel, launch_at: launchAt,
+      name, slug, destination_url: destination, status, channel, kind,
+      ...(prospectionCampaign ? { prospection_campaign: prospectionCampaign } : {}),
+      launch_at: launchAt,
       created_at: now, created_by: actor, updated_at: now, updated_by: actor,
     });
     tx.create(slugRef, { campaign_id: id, destination_url: destination, status, launch_at: launchAt, updated_at: now });
     tx.create(campaignRef.collection(QR_CAMPAIGN_CHANGES_SUBCOLLECTION).doc(), {
-      at: now, by: actor, kind: "created", changes: { name, slug, destination_url: destination, status, channel },
+      at: now, by: actor, kind: "created",
+      changes: { name, slug, destination_url: destination, status, channel, kind, prospection_campaign: prospectionCampaign },
     });
   });
   return getQrCampaign(db, id);
@@ -155,6 +183,9 @@ export async function updateQrCampaign(db: Firestore, id: string, body: Record<s
     updates.channel = body.channel;
   }
   if (body.launchAt !== undefined) updates.launch_at = readLaunchAt(body.launchAt);
+  if (body.kind !== undefined) updates.kind = readKind(body.kind);
+  // null ou "" : detache la campagne de prospection.
+  if (body.prospectionCampaign !== undefined) updates.prospection_campaign = readProspectionCampaign(body.prospectionCampaign);
   if (!Object.keys(updates).length) throw new QrCampaignError(400, "Aucune modification.");
 
   const campaignRef = db.collection(QR_CAMPAIGNS_COLLECTION).doc(id);
@@ -167,7 +198,8 @@ export async function updateQrCampaign(db: Firestore, id: string, body: Record<s
     const slugDoc = await tx.get(slugRef);
     const changed: Record<string, { from: unknown; to: unknown }> = {};
     for (const [field, value] of Object.entries(updates)) {
-      const before = current[field] instanceof Timestamp ? (current[field] as Timestamp).toDate().toISOString() : current[field] ?? null;
+      const stored = field === "kind" ? qrCampaignKindOf(current.kind) : current[field];
+      const before = stored instanceof Timestamp ? stored.toDate().toISOString() : stored ?? null;
       const after = value instanceof Timestamp ? value.toDate().toISOString() : value;
       if (before !== after) changed[field] = { from: before, to: after };
     }
@@ -201,6 +233,116 @@ export async function getQrCampaignStats(db: Firestore, id: string, from: string
   const stats = aggregateQrStats(snapshot.docs.map((doc) => doc.data() as QrHourlyStatsDoc), from, to);
   if (!stats) throw new QrCampaignError(400, "Période invalide.");
   return stats;
+}
+
+/**
+ * Ouvertures enregistrees depuis la creation, par campagne : somme Firestore
+ * (agregation cote serveur, environ une lecture par tranche de 1 000
+ * documents horaires), sans ecriture supplementaire au moment de
+ * l'ouverture. Une campagne illisible vaut null (affichee « — »), jamais 0.
+ */
+export async function qrCampaignOpenTotals(db: Firestore, ids: string[]): Promise<Record<string, number | null>> {
+  const entries = await Promise.all(ids.map(async (id) => {
+    try {
+      const snapshot = await db.collection(QR_CAMPAIGNS_COLLECTION).doc(id).collection(QR_HOURLY_STATS_SUBCOLLECTION)
+        .aggregate({ opens: AggregateField.sum("opens") }).get();
+      const opens = snapshot.data().opens;
+      return [id, typeof opens === "number" && Number.isFinite(opens) ? Math.max(0, Math.floor(opens)) : 0] as const;
+    } catch (error) {
+      console.error("[qr-campaigns] total des ouvertures illisible", id, error instanceof Error ? error.message : error);
+      return [id, null] as const;
+    }
+  }));
+  return Object.fromEntries(entries);
+}
+
+export type QrCampaignListItem = QrCampaignView & { opensTotal: number | null };
+
+export async function listQrCampaignsWithTotals(db: Firestore): Promise<QrCampaignListItem[]> {
+  const campaigns = await listQrCampaigns(db);
+  const totals = await qrCampaignOpenTotals(db, campaigns.map((campaign) => campaign.id));
+  return campaigns.map((campaign) => ({ ...campaign, opensTotal: totals[campaign.id] ?? null }));
+}
+
+// --- Rattachement a la Prospection (lecture seule) -------------------------
+
+export const PROSPECTION_BATCHES_COLLECTION = "prospection_email_batches";
+const PROSPECTION_BATCH_SCAN_LIMIT = 500;
+const PROSPECTION_PROSPECT_READ_LIMIT = 1000;
+const REPLIED_STATUSES = new Set(["replied", "meeting", "client"]);
+
+/** Noms de campagne deja utilises dans les envois groupes (les plus recents d'abord). */
+export async function listProspectionCampaignNames(db: Firestore): Promise<string[]> {
+  const snapshot = await db.collection(PROSPECTION_BATCHES_COLLECTION)
+    .orderBy("created_at", "desc").limit(PROSPECTION_BATCH_SCAN_LIMIT).select("campaign_name").get();
+  const names: string[] = [];
+  for (const doc of snapshot.docs) {
+    const name = normalizeProspectionCampaignName(doc.get("campaign_name"));
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Indicateurs du module Prospection pour une campagne de prospection,
+ * DISTINCTS des ouvertures du lien : aucun clic n'est attribue a un
+ * commercant ou a un prospect (les ouvertures sont anonymes et agregees).
+ * - emailsSent : e-mails des lots marques « envoyé » ;
+ * - prospectsContacted : prospects distincts ayant recu au moins un e-mail ;
+ * - replies : parmi eux, statut actuel Répondu, RDV ou Client ;
+ * - conversions : parmi eux, statut actuel Client ou enseigne rattachee.
+ */
+export type ProspectionCampaignStats = {
+  name: string;
+  batches: number;
+  emailsSent: number;
+  prospectsContacted: number;
+  replies: number;
+  conversions: number;
+  /** true si les plafonds de lecture ont ete atteints (chiffres minimaux). */
+  truncated: boolean;
+};
+
+export async function getProspectionCampaignStats(db: Firestore, rawName: string): Promise<ProspectionCampaignStats> {
+  const name = normalizeProspectionCampaignName(rawName);
+  if (!name) throw new QrCampaignError(400, "Campagne de prospection invalide.");
+  const snapshot = await db.collection(PROSPECTION_BATCHES_COLLECTION)
+    .where("campaign_name", "==", name).limit(PROSPECTION_BATCH_SCAN_LIMIT).get();
+  let emailsSent = 0;
+  const contacted = new Set<string>();
+  for (const doc of snapshot.docs) {
+    const items = doc.get("items");
+    if (!Array.isArray(items)) continue;
+    for (const item of items) {
+      if (!item || typeof item !== "object" || (item as { state?: unknown }).state !== "sent") continue;
+      emailsSent += 1;
+      const id = (item as { id?: unknown }).id;
+      if (typeof id === "string" && /^[\w-]{1,200}$/.test(id)) contacted.add(id);
+    }
+  }
+  const ids = [...contacted].slice(0, PROSPECTION_PROSPECT_READ_LIMIT);
+  let replies = 0;
+  let conversions = 0;
+  for (let index = 0; index < ids.length; index += 100) {
+    const refs = ids.slice(index, index + 100).map((id) => db.collection("prospects").doc(id));
+    const prospects = refs.length ? await db.getAll(...refs, { fieldMask: ["status", "converted_enseigne_id"] }) : [];
+    for (const prospect of prospects) {
+      if (!prospect.exists) continue;
+      const status = prospect.get("status");
+      const converted = prospect.get("converted_enseigne_id");
+      if (typeof status === "string" && REPLIED_STATUSES.has(status)) replies += 1;
+      if (status === "client" || (typeof converted === "string" && converted)) conversions += 1;
+    }
+  }
+  return {
+    name,
+    batches: snapshot.size,
+    emailsSent,
+    prospectsContacted: contacted.size,
+    replies,
+    conversions,
+    truncated: snapshot.size >= PROSPECTION_BATCH_SCAN_LIMIT || contacted.size > PROSPECTION_PROSPECT_READ_LIMIT,
+  };
 }
 
 export async function listQrCampaignChanges(db: Firestore, id: string) {
