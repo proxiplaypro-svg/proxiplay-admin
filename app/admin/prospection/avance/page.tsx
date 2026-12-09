@@ -420,13 +420,9 @@ export default function UnifiedProspectionPage({
             Object.values(relevance(a).channels).filter(Boolean).length
           : priorityRank(a) - priorityRank(b),
     );
-  const withoutEmailFilter = prospects.filter((p) =>
-    matchesProspectFilters(p, { ...filters, email: "" }),
-  );
+  // « Avec e-mail » / « Sans e-mail » : filtre métier commun (adresse valide ou non).
   const filtered = sortProspects(
-    withoutEmailFilter.filter(
-      (p) => !filters.email || prospectEmailSummary(p).state === filters.email,
-    ),
+    prospects.filter((p) => matchesProspectFilters(p, filters)),
   );
   const emailCandidates = prospects.filter((p) =>
     matchesProspectFilters(p, { ...emailFilters, email: "" }),
@@ -1183,7 +1179,7 @@ export default function UnifiedProspectionPage({
                 disabled={busy || !filtered.length}
                 onClick={() => selectProspects(filtered.map((p) => p.id))}
               >
-                Sélectionner les prospects
+                Sélectionner les prospects{filtered.length > 50 ? " (50 premiers)" : ""}
               </button>
               <button
                 className={s.primary}
