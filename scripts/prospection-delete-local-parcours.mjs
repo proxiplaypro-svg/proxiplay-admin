@@ -150,6 +150,30 @@ createRoot(document.getElementById('root')).render(<Page/>);`;
     await tab.screenshot({ path: path.join(shots, "suppression-groupee.png"), fullPage: true });
     step("suppression groupée confirmée", "2 supprimés, « Lot bloqué » refusé (envoi en cours) et resté sélectionné, les autres intacts");
 
+    // Filtre « Sans e-mail » puis selection de tous les prospects affiches.
+    for (const [index, name] of ["Sans mail 1", "Sans mail 2"].entries()) {
+      const created = await api("POST", { action: "create", fields: { name, phone: `03 28 00 00 0${index + 1}`, city: "Dunkerque" } });
+      assert.equal(created.status, 200, await created.clone().text());
+    }
+    await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await tab.waitForFunction(() => document.querySelectorAll("[data-prospect-id]").length === 5, { timeout: 30_000 });
+    const emailSelect = await tab.$("xpath/.//select[option[@value='without_email']]");
+    const shown = async () => tab.$$eval("[data-prospect-id] a[title]", (links) => links.map((a) => a.textContent.trim()).sort());
+    await emailSelect.select("without_email");
+    await tab.waitForFunction(() => document.querySelectorAll("[data-prospect-id]").length === 2);
+    assert.deepEqual(await shown(), ["Sans mail 1", "Sans mail 2"]);
+    await emailSelect.select("with_email");
+    await tab.waitForFunction(() => document.querySelectorAll("[data-prospect-id]").length === 3);
+    assert.deepEqual(await shown(), ["Brasserie des 4 écluses", "Lot bloqué", "Rubiz essai"]);
+    await emailSelect.select("without_email");
+    await tab.waitForFunction(() => document.querySelectorAll("[data-prospect-id]").length === 2);
+    await (await tab.$("xpath/.//button[starts-with(., 'Sélectionner les prospects')]")).click();
+    assert.equal(await bulkButton().then((b) => b.evaluate((e) => e.textContent.trim())), "Supprimer la sélection (2)");
+    const checked = await tab.$$eval("[data-prospect-id] input[type=checkbox]", (boxes) => boxes.filter((b) => b.checked).length);
+    assert.equal(checked, 2);
+    await tab.screenshot({ path: path.join(shots, "filtre-sans-email.png"), fullPage: true });
+    step("filtre Sans e-mail", "2 prospects sans e-mail affichés et sélectionnés ; Avec e-mail en affiche 3");
+
     await tab.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
     await new Promise((r) => setTimeout(r, 300));
     // Les lignes seules : la page de test ne charge pas la CSS globale de l’Admin (box-sizing des champs).
