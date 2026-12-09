@@ -585,6 +585,32 @@ export default function UnifiedProspectionPage({
       setNotice(`Prospect « ${p.name} » supprimé.`);
     });
   };
+  const deleteSelection = () => {
+    const targets = prospects.filter((p) => emailSelection.has(p.id));
+    if (!targets.length) return;
+    const preview = targets.slice(0, 5).map((p) => `« ${p.name} »`).join(", ") + (targets.length > 5 ? ` et ${targets.length - 5} autre(s)` : "");
+    if (!window.confirm(`Supprimer définitivement ${targets.length} prospect(s) et tout leur historique ?\n\n${preview}\n\nCette action est irréversible.`)) return;
+    void run(async () => {
+      const deleted = new Set<string>();
+      const failures: string[] = [];
+      for (const [index, p] of targets.entries()) {
+        setProgress(`Suppression ${index + 1} / ${targets.length}…`);
+        try {
+          await prospectRequest("DELETE", { revision: p.revision }, p.id);
+          deleted.add(p.id);
+        } catch (error) {
+          failures.push(`« ${p.name} » : ${error instanceof Error ? error.message : "échec"}`);
+        }
+      }
+      setProgress("");
+      const drop = (previous: Set<string>) => new Set([...previous].filter((id) => !deleted.has(id)));
+      setEmailSelection(drop);
+      setCampaignSelection(drop);
+      await reload();
+      if (deleted.size) setNotice(`${deleted.size} prospect(s) supprimé(s).`);
+      if (failures.length) setError(`${failures.length} suppression(s) refusée(s) — ${failures.join(" ; ")}`);
+    });
+  };
   const quickUpdate = (p: Prospect, patch: Partial<Fields>, label: string) =>
     void run(async () => {
       await prospectRequest(
@@ -1167,6 +1193,7 @@ export default function UnifiedProspectionPage({
                 Rechercher les e-mails
               </button>
               <button disabled={!emailSelection.size} onClick={() => { setCampaignSelection(new Set([...emailSelection])); setCampaignKind("follow_up"); setView("campaigns"); }}>Préparer une relance</button>
+              <button className={s.danger} disabled={busy || !emailSelection.size} onClick={deleteSelection}>Supprimer la sélection{emailSelection.size ? ` (${emailSelection.size})` : ""}</button>
             </div>
           </div>
           <ProspectList
@@ -1262,6 +1289,7 @@ export default function UnifiedProspectionPage({
               >
                 Rechercher les emails ({emailSelection.size})
               </button>
+              <button className={s.danger} disabled={busy || !emailSelection.size} onClick={deleteSelection}>Supprimer la sélection{emailSelection.size ? ` (${emailSelection.size})` : ""}</button>
             </div>
             {progress && <p role="status">{progress}</p>}
             <ProspectList

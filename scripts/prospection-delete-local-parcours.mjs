@@ -113,6 +113,43 @@ createRoot(document.getElementById('root')).render(<Page/>);`;
     await tab.screenshot({ path: path.join(shots, "suppression-faite.png"), fullPage: true });
     step("suppression confirmée", "Undiz essai retiré de la base et de la liste, les 2 autres intacts");
 
+    // Suppression groupee : deux prospects supprimables, un bloque par un envoi en cours.
+    for (const [name, email] of [["Lot essai 1", "lot1@lot-essai.fr"], ["Lot essai 2", "lot2@lot-essai.fr"], ["Lot bloqué", "bloque@lot-essai.fr"]]) {
+      const created = await api("POST", { action: "create", fields: { name, email, city: "Dunkerque" } });
+      assert.equal(created.status, 200, await created.clone().text());
+    }
+    const blocked = (await (await api()).json()).prospects.find((p) => p.name === "Lot bloqué");
+    const firestore = `http://${process.env.FIRESTORE_EMULATOR_HOST}/v1/projects/${projectId}/databases/(default)/documents`;
+    const marked = await fetch(`${firestore}/prospects/${blocked.id}?updateMask.fieldPaths=email_sending_id`, {
+      method: "PATCH", headers: { authorization: "Bearer owner", "content-type": "application/json" },
+      body: JSON.stringify({ fields: { email_sending_id: { stringValue: "envoi-essai" } } }),
+    });
+    assert.equal(marked.status, 200, await marked.text());
+    await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await tab.waitForFunction(() => document.querySelectorAll("[data-prospect-id]").length === 5, { timeout: 30_000 });
+    const bulkButton = async () => (await tab.$$("xpath/.//button[starts-with(., 'Supprimer la sélection')]"))[0];
+    assert.equal(await bulkButton().then((b) => b.evaluate((e) => e.disabled)), true);
+    for (const name of ["Lot essai 1", "Lot essai 2", "Lot bloqué"]) await (await tab.$(`input[aria-label="Sélectionner ${name}"]`)).click();
+    assert.equal(await bulkButton().then((b) => b.evaluate((e) => e.textContent.trim())), "Supprimer la sélection (3)");
+    accept = false;
+    await (await bulkButton()).click();
+    await new Promise((r) => setTimeout(r, 500));
+    assert.match(dialogs.at(-1), /^Supprimer définitivement 3 prospect\(s\) et tout leur historique \?/);
+    assert.match(dialogs.at(-1), /« Lot essai 1 »/);
+    assert.equal((await names()).length, 5);
+    step("suppression groupée annulée", "rien n'est supprimé");
+
+    accept = true;
+    await (await bulkButton()).click();
+    await tab.waitForFunction(() => /2 prospect\(s\) supprimé\(s\)\./.test(document.body.innerText), { timeout: 30_000 });
+    const alert = await tab.$eval("[role=alert]", (e) => e.textContent.replace(/\s+/g, " ").trim());
+    assert.match(alert, /1 suppression\(s\) refusée\(s\) — « Lot bloqué » : Un envoi est en cours/);
+    assert.deepEqual(await names(), ["Brasserie des 4 écluses", "Lot bloqué", "Rubiz essai"]);
+    await tab.waitForFunction(() => document.querySelectorAll("[data-prospect-id]").length === 3);
+    assert.equal(await bulkButton().then((b) => b.evaluate((e) => e.textContent.trim())), "Supprimer la sélection (1)");
+    await tab.screenshot({ path: path.join(shots, "suppression-groupee.png"), fullPage: true });
+    step("suppression groupée confirmée", "2 supprimés, « Lot bloqué » refusé (envoi en cours) et resté sélectionné, les autres intacts");
+
     await tab.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
     await new Promise((r) => setTimeout(r, 300));
     // Les lignes seules : la page de test ne charge pas la CSS globale de l’Admin (box-sizing des champs).
