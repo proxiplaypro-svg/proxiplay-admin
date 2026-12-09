@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getAdminDb } from "@/lib/firebase/admin-app";
 import { assertIsAdminRequest, handleAdminAuthError } from "@/lib/firebase/adminAuth";
+import { claimDeadlineRefusal, PRIZE_CLAIM_DEADLINE_FIELD } from "@/lib/admin/referralGamePrize";
 
 function parseTimestamp(value: unknown): Timestamp | null {
   if (!value || typeof value !== "object") return null;
@@ -56,10 +57,8 @@ export async function PATCH(
   try {
     await assertIsAdminRequest(request);
     const { id } = await params;
-    const { start_date, end_date, status, enseigne_id, ...rest } = (await request.json()) as Record<
-      string,
-      unknown
-    >;
+    const { start_date, end_date, status, enseigne_id, prize_claim_deadline, ...rest } =
+      (await request.json()) as Record<string, unknown>;
     const db = getAdminDb();
 
     if (status !== undefined && !kAllowedStatuses.has(String(status))) {
@@ -110,6 +109,32 @@ export async function PATCH(
       }
     }
 
+    // Date limite de retrait / d'utilisation du lot : absente du payload =
+    // inchangee ; null = retiree ; sinon un Timestamp, apres la fin du jeu.
+    // Autorisee meme apres le tirage : c'est le cas d'un jeu deja tire dont le
+    // lot n'avait pas de date.
+    let claimDeadlineUpdate: Record<string, unknown> = {};
+    if (prize_claim_deadline === null) {
+      claimDeadlineUpdate = { [PRIZE_CLAIM_DEADLINE_FIELD]: FieldValue.delete() };
+    } else if (prize_claim_deadline !== undefined) {
+      const deadline = parseTimestamp(prize_claim_deadline);
+      if (!deadline) {
+        return NextResponse.json({ error: "Date limite de retrait invalide." }, { status: 400 });
+      }
+      let endSeconds: number | null = parseTimestamp(end_date)?.seconds ?? null;
+      if (endSeconds === null) {
+        const currentSnap = await db.collection("referral_games").doc(id).get();
+        if (!currentSnap.exists) {
+          return NextResponse.json({ error: "Jeu introuvable." }, { status: 404 });
+        }
+        const currentEnd = currentSnap.data()?.end_date;
+        endSeconds = currentEnd instanceof Timestamp ? currentEnd.seconds : null;
+      }
+      const refusal = claimDeadlineRefusal(deadline.seconds, endSeconds);
+      if (refusal) return NextResponse.json({ error: refusal }, { status: 400 });
+      claimDeadlineUpdate = { [PRIZE_CLAIM_DEADLINE_FIELD]: deadline };
+    }
+
     // enseigne_id est facultatif : simple id de document (pas un chemin),
     // converti ici en vraie DocumentReference Firestore — meme convention
     // que GamesRecord.enseigneId cote app joueur. Absent du payload =
@@ -129,6 +154,7 @@ export async function PATCH(
         ...(status !== undefined && { status }),
         ...(start_date !== undefined && { start_date: parseTimestamp(start_date) }),
         ...(end_date !== undefined && { end_date: parseTimestamp(end_date) }),
+        ...claimDeadlineUpdate,
         ...enseigneIdUpdate,
         updated_at: FieldValue.serverTimestamp(),
       });

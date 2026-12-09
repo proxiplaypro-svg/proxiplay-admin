@@ -179,3 +179,39 @@ test("suppression d un jeu actif ou suspendu : titre exact obligatoire, tickets 
     assert.equal((await db.collection("referral_games").doc(gameA).get()).exists, false, status);
   }
 });
+
+const ts = (iso: string) => ({ seconds: Math.floor(new Date(iso).getTime() / 1000), nanoseconds: 0 });
+
+test("date limite de retrait : stockee en Timestamp a la creation, modifiee puis retiree", async () => {
+  const created = await POST(request("http://localhost/api/admin/referral-games", "POST", {
+    title: gameA, start_date: ts("2026-12-01T00:00:00Z"), end_date: ts("2026-12-05T00:00:00Z"), prize_claim_deadline: ts("2026-12-31T22:59:59Z"),
+  }));
+  assert.equal(created.status, 200);
+  const { id } = await created.json() as { id: string };
+  try {
+    const stored = (await db.collection("referral_games").doc(id).get()).data()?.prize_claim_deadline;
+    assert.ok(stored instanceof Timestamp, "doit etre un Timestamp, pas un objet {seconds, nanoseconds}");
+
+    const moved = await PATCH(request(`http://localhost/api/admin/referral-games/${id}`, "PATCH", { prize_claim_deadline: ts("2027-01-15T22:59:59Z") }), context(id));
+    assert.equal(moved.status, 200);
+    assert.ok((await db.collection("referral_games").doc(id).get()).data()?.prize_claim_deadline instanceof Timestamp);
+
+    const removed = await PATCH(request(`http://localhost/api/admin/referral-games/${id}`, "PATCH", { prize_claim_deadline: null }), context(id));
+    assert.equal(removed.status, 200);
+    assert.equal((await db.collection("referral_games").doc(id).get()).data()?.prize_claim_deadline, undefined);
+  } finally {
+    await deleteGame(id);
+  }
+});
+
+test("date limite de retrait : refusee si elle n'est pas apres la fin du jeu", async () => {
+  const refusedOnCreate = await POST(request("http://localhost/api/admin/referral-games", "POST", {
+    title: gameA, start_date: ts("2026-12-01T00:00:00Z"), end_date: ts("2026-12-05T00:00:00Z"), prize_claim_deadline: ts("2026-12-04T00:00:00Z"),
+  }));
+  assert.equal(refusedOnCreate.status, 400);
+
+  await seedGame(gameA, { end_date: Timestamp.fromDate(new Date("2026-12-05T00:00:00Z")) });
+  const refusedOnPatch = await PATCH(request(`http://localhost/api/admin/referral-games/${gameA}`, "PATCH", { prize_claim_deadline: ts("2026-12-04T00:00:00Z") }), context(gameA));
+  assert.equal(refusedOnPatch.status, 400);
+  assert.equal((await db.collection("referral_games").doc(gameA).get()).data()?.prize_claim_deadline, undefined);
+});

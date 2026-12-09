@@ -8,6 +8,7 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { db, firebaseApp, storage } from "@/lib/firebase/client-app";
 import { auth } from "@/lib/firebase/auth";
+import { claimDeadlinePayloadFromInput, isoToLocalDateInput } from "@/lib/admin/referralGamePrize";
 
 type ReferralGameStatus = "draft" | "active" | "suspended" | "ended";
 const referralFunctions = getFunctions(firebaseApp, "us-central1");
@@ -25,6 +26,7 @@ type ReferralGame = {
   status: ReferralGameStatus;
   startDate: string | null;
   endDate: string | null;
+  prizeClaimDeadline: string | null;
   ticketCount: number;
   winnerTicketCount: number | null;
   totalTicketCount: number | null;
@@ -71,6 +73,7 @@ function mapReferralGame(id: string, data: Record<string, unknown>): ReferralGam
       : "draft",
     startDate: readTimestamp(data.start_date)?.toDate().toISOString() ?? null,
     endDate: readTimestamp(data.end_date)?.toDate().toISOString() ?? null,
+    prizeClaimDeadline: readTimestamp(data.prize_claim_deadline)?.toDate().toISOString() ?? null,
     ticketCount: readNumber(data.ticket_count),
     winnerTicketCount: data.winner_ticket_count != null ? readNumber(data.winner_ticket_count) : null,
     totalTicketCount: data.total_ticket_count != null ? readNumber(data.total_ticket_count) : null,
@@ -152,6 +155,7 @@ const emptyForm = {
   prizeValue: "",
   startDate: "",
   endDate: "",
+  prizeClaimDeadline: "",
   enseigneId: "",
 };
 
@@ -316,6 +320,7 @@ export default function AdminReferralGamePage() {
           prize_value: prizeValue,
           start_date: startPayload,
           end_date: endPayload,
+          prize_claim_deadline: claimDeadlinePayloadFromInput(formState.prizeClaimDeadline),
           enseigne_id: formState.enseigneId,
         }),
       });
@@ -392,6 +397,7 @@ export default function AdminReferralGamePage() {
           prize_value: prizeValue ? Number(prizeValue) : null,
           start_date: startPayload,
           end_date: endPayload,
+          prize_claim_deadline: claimDeadlinePayloadFromInput(formState.prizeClaimDeadline),
           enseigne_id: formState.enseigneId,
         }),
       });
@@ -437,8 +443,9 @@ export default function AdminReferralGamePage() {
       description: game.description,
       prizeDescription: game.prizeDescription,
       prizeValue: game.prizeValue?.toString() ?? "",
-      startDate: game.startDate?.slice(0, 10) ?? "",
-      endDate: game.endDate?.slice(0, 10) ?? "",
+      startDate: isoToLocalDateInput(game.startDate),
+      endDate: isoToLocalDateInput(game.endDate),
+      prizeClaimDeadline: isoToLocalDateInput(game.prizeClaimDeadline),
       enseigneId: game.enseigneId ?? "",
     });
     setCreateImageFile(null);
@@ -817,6 +824,22 @@ export default function AdminReferralGamePage() {
                 onChange={(event) => setFormState((prev) => ({ ...prev, endDate: event.target.value }))}
               />
             </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[12px] font-medium text-[#666]">
+                Date limite de retrait / d&apos;utilisation du lot (facultatif)
+              </span>
+              <input
+                className="rounded-[8px] border border-[#E0E0DA] px-3 py-2 text-[14px] text-[#1a1a1a] focus:outline-none focus:ring-2 focus:ring-[#639922]"
+                type="date"
+                value={formState.prizeClaimDeadline}
+                onChange={(event) =>
+                  setFormState((prev) => ({ ...prev, prizeClaimDeadline: event.target.value }))
+                }
+              />
+              <span className="text-[11px] text-[#999]">
+                Dernier jour inclus, après le tirage. Laissez vide s&apos;il n&apos;y a pas de limite.
+              </span>
+            </label>
           </div>
 
           {actionError ? <p className="mt-4 text-[13px] text-[#E24B4A]">{actionError}</p> : null}
@@ -897,6 +920,11 @@ export default function AdminReferralGamePage() {
                           <span className="block text-[11px] text-[#999]">
                             {game.prizeDescription || "Lot non renseigné"}
                             {game.prizeValue > 0 ? ` — ${game.prizeValue} €` : ""}
+                          </span>
+                          <span className="block text-[11px] text-[#999]">
+                            {game.prizeClaimDeadline
+                              ? `Lot à retirer / utiliser avant le ${formatDisplayDate(game.prizeClaimDeadline)}`
+                              : "Pas de date limite de retrait"}
                           </span>
                         </div>
                       </div>

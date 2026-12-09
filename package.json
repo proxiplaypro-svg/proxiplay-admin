@@ -26,7 +26,8 @@
     "test:emulator-rules-guard": "firebase --config firebase.emulator.json emulators:exec --project demo-rules-guard --only firestore,auth \"node --test functions/test/firestore_emulator_rules_guard.test.cjs\"",
     "test:qr": "tsx --test qr-campaigns.test.ts qr-redirect.test.ts qr-campaigns-qrcode.test.ts && node --test qr-campaigns-ui.test.mjs campagnes-liens-ui.test.mjs prospection-bulk-campaign-ui.test.mjs",
     "test:qr-api": "firebase --config firebase.emulator.json emulators:exec --project demo-admin-qr-campaigns --only firestore,auth \"tsx --test --test-concurrency=1 qr-campaigns-api.test.ts\"",
-    "test:qr-e2e": "next build && firebase --config firebase.emulator.json emulators:exec --project demo-admin-qr-campaigns --only firestore \"node scripts/qr-redirect-local-e2e.mjs\""
+    "test:qr-e2e": "next build && firebase --config firebase.emulator.json emulators:exec --project demo-admin-qr-campaigns --only firestore \"node scripts/qr-redirect-local-e2e.mjs\"",
+    "test:referral-prize-deadline": "tsx --test referral-game-prize-deadline.test.ts"
   },
   "dependencies": {
     "@sparticuz/chromium-min": "^147.0.0",
