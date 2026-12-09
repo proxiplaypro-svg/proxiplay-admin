@@ -6,7 +6,7 @@ import { commercialCategory, commercialEmailAction, daysSinceLastContact, emailE
 import { relevance } from "@/lib/prospection/relevance";
 import s from "@/app/admin/prospection/prospection.module.css";
 
-export function ProspectList({ prospects, selection, busy, onSelect, onRetry, selectable = true, showEmailActions = true, campaignMode = false }: { prospects: Prospect[]; selection: Set<string>; busy: boolean; onSelect: (id: string, selected: boolean) => void; onRetry: (id: string) => void; selectable?: boolean; showEmailActions?: boolean; campaignMode?: boolean }) {
+export function ProspectList({ prospects, selection, busy, onSelect, onRetry, onDelete, selectable = true, showEmailActions = true, campaignMode = false }: { prospects: Prospect[]; selection: Set<string>; busy: boolean; onSelect: (id: string, selected: boolean) => void; onRetry: (id: string) => void; onDelete?: (prospect: Prospect) => void; selectable?: boolean; showEmailActions?: boolean; campaignMode?: boolean }) {
   return <ul className={s.prospectList} aria-label="Liste des prospects">{prospects.map(p => {
     const summary = prospectEmailSummary(p); const href = `/admin/prospection/${encodeURIComponent(p.id)}`; const category = commercialCategory(p); const days = daysSinceLastContact(p.last_contact_at); const emailAction = commercialEmailAction(p, Boolean(summary.email));
     const sentAt = p.proposal?.status === "sent" ? p.proposal.sent_at : undefined;
@@ -36,6 +36,7 @@ export function ProspectList({ prospects, selection, busy, onSelect, onRetry, se
         {campaignMode && emailAction === "follow_up" && <Link className={`${s.link} ${s.primary}`} href={`${href}#proposition`}>Préparer la relance</Link>}
         {showEmailActions && summary.state === "failed" && <button disabled={busy} onClick={() => onRetry(p.id)}>Réessayer</button>}
         <Link className={s.link} href={href}>Voir<span className={s.srOnly}> {p.name}</span></Link>
+        {onDelete && <button type="button" className={s.danger} disabled={busy} onClick={() => onDelete(p)}>Supprimer<span className={s.srOnly}> {p.name}</span></button>}
       </div>
     </li>;
   })}</ul>;

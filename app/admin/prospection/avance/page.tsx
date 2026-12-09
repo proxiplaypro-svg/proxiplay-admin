@@ -569,6 +569,22 @@ export default function UnifiedProspectionPage({
       await emailRequest({ action: "enrich", id });
       await reload();
     });
+  const deleteProspect = (p: Prospect) => {
+    if (!window.confirm(`Supprimer définitivement « ${p.name} » et tout son historique ?`)) return;
+    void run(async () => {
+      await prospectRequest("DELETE", { revision: p.revision }, p.id);
+      const drop = (previous: Set<string>) => {
+        if (!previous.has(p.id)) return previous;
+        const next = new Set(previous);
+        next.delete(p.id);
+        return next;
+      };
+      setEmailSelection(drop);
+      setCampaignSelection(drop);
+      await reload();
+      setNotice(`Prospect « ${p.name} » supprimé.`);
+    });
+  };
   const quickUpdate = (p: Prospect, patch: Partial<Fields>, label: string) =>
     void run(async () => {
       await prospectRequest(
@@ -1097,6 +1113,7 @@ export default function UnifiedProspectionPage({
                 showEmailActions={false}
                 onSelect={() => {}}
                 onRetry={() => {}}
+                onDelete={deleteProspect}
               />
               {!loading && !filtered.length && (
                 <p>
@@ -1165,6 +1182,7 @@ export default function UnifiedProspectionPage({
               })
             }
             onRetry={retryEmail}
+            onDelete={deleteProspect}
           />
           {progress && <p role="status">{progress}</p>}
         </section>
@@ -1260,6 +1278,7 @@ export default function UnifiedProspectionPage({
                 })
               }
               onRetry={retryEmail}
+              onDelete={deleteProspect}
             />
             {!loading && !emailWork.length && (
               <p>Aucun prospect ne correspond aux filtres.</p>
@@ -1380,6 +1399,7 @@ export default function UnifiedProspectionPage({
                 })
               }
               onRetry={() => {}}
+              onDelete={deleteProspect}
             />
             {!loading && !campaignProspects.length && (
               <p>Aucun prospect ne correspond aux filtres.</p>
