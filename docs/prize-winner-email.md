@@ -5,7 +5,7 @@ Page `/admin/email-gagnant` (Sidebar > Communication > Email gagnant). Elle perm
 ## Fonctionnement
 
 - Stockage : `app_config/prize_winner_email` `{subject, body, enabled, updated_at, updated_by}`.
-- Écriture : uniquement par `PUT /api/admin/prize-winner-email`, après vérification du rôle admin côté serveur et validation du contenu. Les règles Firestore autorisent la lecture aux admins et refusent toute écriture client, y compris admin.
+- Écriture : uniquement par `PUT /api/admin/prize-winner-email`, après vérification du rôle admin côté serveur et validation du contenu. Aucune règle Firestore dédiée : le document n'est lu et écrit que côté serveur (route de l'Admin et Function, SDK admin). Sans règle qui le couvre, Firestore refuse tout accès client, admins compris. Aucun joker des règles de production ne couvre ce chemin.
 - Envoi : la Function `notifyPrizeWon` du backend mobile (`firebase/functions/prize_winner_email_template.js`) lit le document une fois par gain, remplace les variables et envoie l'email avec le même mailer qu'avant.
 - Variables : `{{prenom}}`, `{{lot}}`, `{{enseigne}}`, `{{code}}`, `{{lien_boutique}}`, `{{ville}}`. `{{code}}` est obligatoire. Une variable inconnue est refusée à l'enregistrement et remplacée par une chaîne vide à l'envoi.
 - Format : texte brut, sans HTML. Les sauts de ligne sont conservés. Objet limité à 200 caractères sur une ligne, corps limité à 5000 caractères.
@@ -19,12 +19,13 @@ La logique de `lib/admin/prizeWinnerEmail.ts` reproduit celle du backend. Le tes
 
 - `npm run test:prize-winner-email` : logique pure et test croisé avec le backend.
 - `npm run test:prize-winner-email-api` : la route sur les émulateurs Auth et Firestore.
-- Backend mobile : `test/prize_winner_email_template.test.js` (logique pure), plus `test/notify_prize_won_email_template.test.js` et `test/firestore_rules_prize_winner_email.test.js` (émulateur Firestore).
+- Backend mobile : `test/prize_winner_email_template.test.js` (logique pure), plus `test/notify_prize_won_email_template.test.js` (émulateur Firestore).
 
 ## Mise en production (dans cet ordre)
 
 1. Function `notifyPrizeWon`, avec le repli, et `adminSendPrizeWinnerEmailTest`, déployées depuis le backend mobile par nom uniquement (`--only functions:notifyPrizeWon,functions:adminSendPrizeWinnerEmailTest`). Le fichier `.env.proxi-play-odzp2e` doit être présent dans `firebase/functions`.
-2. Règles Firestore, depuis la source des règles actuellement en production, avec le bloc `app_config/prize_winner_email` ajouté.
-3. Admin (Vercel, via `main`).
+2. Admin (Vercel, via `main`).
 
-Dans un autre ordre, rien ne casse : sans document, la Function envoie le texte actuel. Sans les règles, l'Admin écrit quand même par le SDK admin. Sans la callable déployée, seul le bouton de test affiche une erreur.
+Aucune règle Firestore à déployer pour cette fonctionnalité.
+
+Dans l'autre ordre, rien ne casse : sans document, la Function envoie le texte actuel. Sans la callable déployée, seul le bouton de test affiche une erreur.
