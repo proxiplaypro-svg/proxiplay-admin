@@ -1,6 +1,9 @@
 // Email envoye automatiquement au joueur gagnant d'un lot (Cloud Function
-// notifyPrizeWon, depot mobile). Objet et corps modifiables ici, stockes dans
-// app_config/prize_winner_email {subject, body, enabled, updated_at, updated_by}.
+// notifyPrizeWon, backend mobile). Deux modeles selon « Qui remet le lot »
+// (fulfillment_type du lot, herite du jeu) :
+//   - merchant : commercant, partenaire ou non renseigne => app_config/prize_winner_email
+//   - platform : ProxiPlay                               => app_config/prize_winner_email_platform
+// Chaque document : {subject, body, enabled, updated_at, updated_by}.
 //
 // Miroir de firebase/functions/prize_winner_email_template.js (depot mobile) :
 // memes variables, memes limites, memes refus, meme rendu. Un test croise
@@ -9,11 +12,30 @@
 //
 // Texte brut uniquement : aucun HTML n'est envoye ni interprete.
 // Cote Function, un document absent, desactive ou invalide => texte par
-// defaut code en dur. Seuls les lots standard (enseigne + code a presenter)
-// utilisent ce modele ; lots du jeu du parrainage et lots remis par ProxiPlay
-// gardent leurs textes.
+// defaut code en dur. Les lots du jeu du parrainage gardent leur texte.
 
-export const PRIZE_WINNER_EMAIL_CONFIG_PATH = "app_config/prize_winner_email";
+export const PRIZE_WINNER_EMAIL_KINDS = ["merchant", "platform"] as const;
+export type PrizeWinnerEmailKind = (typeof PRIZE_WINNER_EMAIL_KINDS)[number];
+
+export const PRIZE_WINNER_EMAIL_CONFIG_PATHS: Record<PrizeWinnerEmailKind, string> = {
+  merchant: "app_config/prize_winner_email",
+  platform: "app_config/prize_winner_email_platform",
+};
+
+export const PRIZE_WINNER_EMAIL_KIND_LABELS: Record<PrizeWinnerEmailKind, { title: string; description: string }> = {
+  merchant: {
+    title: "Lot remis par le commerçant",
+    description: "Jeux dont « Qui remet le lot » est le commerçant ou un partenaire, et anciens jeux sans ce réglage.",
+  },
+  platform: {
+    title: "Lot remis par ProxiPlay",
+    description: "Jeux dont « Qui remet le lot » est ProxiPlay (hors jeu du parrainage, qui garde son texte).",
+  },
+};
+
+export function isPrizeWinnerEmailKind(value: unknown): value is PrizeWinnerEmailKind {
+  return typeof value === "string" && (PRIZE_WINNER_EMAIL_KINDS as readonly string[]).includes(value);
+}
 export const PRIZE_WINNER_EMAIL_SUBJECT_MAX = 200;
 export const PRIZE_WINNER_EMAIL_BODY_MAX = 5000;
 
@@ -38,6 +60,20 @@ export const DEFAULT_PRIZE_WINNER_EMAIL_BODY = [
   "Continuez à jouer chaque jour pour multiplier vos chances !",
   "À très vite sur ProxiPlay",
 ].join("\n");
+export const DEFAULT_PLATFORM_PRIZE_WINNER_EMAIL_BODY = [
+  "Bonjour {{prenom}},",
+  "Félicitations, vous avez remporté {{lot}} offert par {{enseigne}}",
+  "Remise organisée par ProxiPlay. Code : {{code}}",
+  "Contactez ProxiPlay pour recevoir votre lot.",
+  "Continuez à jouer chaque jour pour multiplier vos chances !",
+  "À très vite sur ProxiPlay",
+].join("\n");
+
+/** Texte actuel de la Function pour chaque type (« Restaurer le texte par defaut »). */
+export const DEFAULT_PRIZE_WINNER_EMAILS: Record<PrizeWinnerEmailKind, { subject: string; body: string }> = {
+  merchant: { subject: DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT, body: DEFAULT_PRIZE_WINNER_EMAIL_BODY },
+  platform: { subject: DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT, body: DEFAULT_PLATFORM_PRIZE_WINNER_EMAIL_BODY },
+};
 
 /** Donnees fictives de l'apercu et de l'email de test (identiques au backend). */
 export const PRIZE_WINNER_EMAIL_SAMPLE_VALUES: Record<PrizeWinnerEmailPlaceholder, string> = {

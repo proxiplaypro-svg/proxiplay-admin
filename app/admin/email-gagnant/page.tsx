@@ -9,8 +9,9 @@ export default function AdminPrizeWinnerEmailPage() {
         <div>
           <h1 className="text-[22px] font-medium tracking-[-0.02em] text-[#1a1a1a]">Email gagnant</h1>
           <p className="mt-1 text-[14px] text-[#666]">
-            Email envoyé automatiquement au joueur qui gagne un lot. Texte brut, sauts de ligne conservés. Les variables
-            entre accolades sont remplacées à l&apos;envoi ; le code de retrait {"{{code}}"} est obligatoire.
+            Email envoyé automatiquement au joueur qui gagne un lot. Deux modèles, choisis selon le réglage « Qui remet le
+            lot » du jeu : lot remis par le commerçant, ou lot remis par ProxiPlay. Texte brut, sauts de ligne conservés.
+            Les variables entre accolades sont remplacées à l&apos;envoi ; le code {"{{code}}"} est obligatoire.
           </p>
         </div>
         <PrizeWinnerEmailPanel />

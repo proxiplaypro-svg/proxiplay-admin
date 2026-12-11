@@ -2,19 +2,21 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  DEFAULT_PRIZE_WINNER_EMAIL_BODY,
-  DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT,
+  DEFAULT_PRIZE_WINNER_EMAILS,
   insertPlaceholder,
   normalizePrizeWinnerEmailDraft,
   PRIZE_WINNER_EMAIL_BODY_MAX,
+  PRIZE_WINNER_EMAIL_KIND_LABELS,
+  PRIZE_WINNER_EMAIL_KINDS,
   PRIZE_WINNER_EMAIL_PLACEHOLDERS,
   PRIZE_WINNER_EMAIL_SUBJECT_MAX,
   renderPrizeWinnerEmail,
   validatePrizeWinnerEmailDraft,
+  type PrizeWinnerEmailKind,
   type PrizeWinnerEmailTemplate,
 } from "@/lib/admin/prizeWinnerEmail";
 import {
-  loadPrizeWinnerEmailTemplate,
+  loadPrizeWinnerEmailTemplates,
   savePrizeWinnerEmailTemplate,
   sendPrizeWinnerEmailTest,
 } from "@/lib/admin/prizeWinnerEmailClient";
@@ -22,17 +24,15 @@ import {
 type Field = "subject" | "body";
 type Form = { subject: string; body: string; enabled: boolean };
 
-const defaultForm: Form = {
-  subject: DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT,
-  body: DEFAULT_PRIZE_WINNER_EMAIL_BODY,
-  enabled: false,
-};
+function defaultForm(kind: PrizeWinnerEmailKind): Form {
+  return { ...DEFAULT_PRIZE_WINNER_EMAILS[kind], enabled: false };
+}
 
 const inputClass = "w-full rounded-[8px] border border-[#E0E0DA] bg-white px-3 py-2 text-[13px] text-[#1A1A1A] outline-none focus:border-[#639922]";
 const secondaryButton = "rounded-[8px] border border-[#E0E0DA] bg-white px-4 py-[10px] text-[12px] text-[#1A1A1A] transition hover:bg-[#FAFAF8] disabled:opacity-50";
 
-function formFromTemplate(template: PrizeWinnerEmailTemplate | null): Form {
-  if (!template) return defaultForm;
+function formFromTemplate(kind: PrizeWinnerEmailKind, template: PrizeWinnerEmailTemplate | null): Form {
+  if (!template) return defaultForm(kind);
   return { subject: template.subject, body: template.body, enabled: template.enabled };
 }
 
@@ -47,40 +47,84 @@ function formatDate(iso: string | null) {
   return new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(iso));
 }
 
+type Templates = Record<PrizeWinnerEmailKind, PrizeWinnerEmailTemplate | null>;
+
+/** Page « Email gagnant » : un onglet par modele, editeurs gardes montes. */
 export function PrizeWinnerEmailPanel() {
-  const [saved, setSaved] = useState<PrizeWinnerEmailTemplate | null>(null);
-  const [form, setForm] = useState<Form>(defaultForm);
-  const [loading, setLoading] = useState(true);
+  const [templates, setTemplates] = useState<Templates | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [activeKind, setActiveKind] = useState<PrizeWinnerEmailKind>("merchant");
+
+  useEffect(() => {
+    let active = true;
+    loadPrizeWinnerEmailTemplates()
+      .then((loaded) => { if (active) setTemplates(loaded); })
+      .catch((err: unknown) => { if (active) setLoadError(err instanceof Error ? err.message : "Modèles illisibles."); });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (loadError) {
+    return <p role="alert" className="rounded-[12px] border border-[#F0C2C2] bg-[#FCEBEB] p-5 text-[13px] text-[#A32D2D]">{loadError}</p>;
+  }
+  if (!templates) {
+    return <div className="rounded-[12px] border border-[#E8E8E4] bg-white p-5 text-[13px] text-[#666666]">Chargement des modèles…</div>;
+  }
+
+  return (
+    <div className="grid gap-4">
+      <div role="tablist" aria-label="Qui remet le lot" className="flex flex-wrap gap-2">
+        {PRIZE_WINNER_EMAIL_KINDS.map((kind) => {
+          const selected = kind === activeKind;
+          return (
+            <button
+              key={kind}
+              type="button"
+              role="tab"
+              id={`prize-email-tab-${kind}`}
+              aria-selected={selected}
+              aria-controls={`prize-email-panel-${kind}`}
+              onClick={() => setActiveKind(kind)}
+              className={`flex items-center gap-2 rounded-[8px] border px-4 py-[10px] text-[12px] transition ${selected ? "border-[#C0DD97] bg-[#EAF3DE] font-medium text-[#3B6D11]" : "border-[#E0E0DA] bg-white text-[#666666] hover:bg-[#FAFAF8]"}`}
+            >
+              {PRIZE_WINNER_EMAIL_KIND_LABELS[kind].title}
+              <span className={`h-[6px] w-[6px] rounded-full ${templates[kind]?.enabled ? "bg-[#639922]" : "bg-[#CCCCC6]"}`} aria-label={templates[kind]?.enabled ? "modèle actif" : "texte par défaut"} />
+            </button>
+          );
+        })}
+      </div>
+      {PRIZE_WINNER_EMAIL_KINDS.map((kind) => (
+        <div key={kind} role="tabpanel" id={`prize-email-panel-${kind}`} aria-labelledby={`prize-email-tab-${kind}`} hidden={kind !== activeKind}>
+          <PrizeWinnerEmailEditor
+            kind={kind}
+            saved={templates[kind]}
+            onSaved={(template) => setTemplates((current) => (current ? { ...current, [kind]: template } : current))}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PrizeWinnerEmailEditor({ kind, saved, onSaved }: {
+  kind: PrizeWinnerEmailKind;
+  saved: PrizeWinnerEmailTemplate | null;
+  onSaved: (template: PrizeWinnerEmailTemplate | null) => void;
+}) {
+  const [form, setForm] = useState<Form>(() => formFromTemplate(kind, saved));
   const [busy, setBusy] = useState<"save" | "test" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeField, setActiveField] = useState<Field>("body");
   const subjectRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    let active = true;
-    loadPrizeWinnerEmailTemplate()
-      .then((template) => {
-        if (!active) return;
-        setSaved(template);
-        setForm(formFromTemplate(template));
-      })
-      .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : "Modèle illisible.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const labels = PRIZE_WINNER_EMAIL_KIND_LABELS[kind];
 
   const errors = useMemo(() => validatePrizeWinnerEmailDraft(form), [form]);
   const preview = useMemo(() => renderPrizeWinnerEmail(form), [form]);
-  const dirty = !sameForm(form, formFromTemplate(saved));
-  const isDefaultText = sameForm({ ...form, enabled: false }, { ...defaultForm, enabled: false });
+  const dirty = !sameForm(form, formFromTemplate(kind, saved));
+  const isDefaultText = sameForm({ ...form, enabled: false }, defaultForm(kind));
 
   const update = (patch: Partial<Form>) => {
     setForm((current) => ({ ...current, ...patch }));
@@ -102,7 +146,7 @@ export function PrizeWinnerEmailPanel() {
 
   const restoreDefault = () => {
     if (!isDefaultText && !window.confirm("Remplacer l'objet et le corps par le texte par défaut ? Rien n'est enregistré tant que vous ne cliquez pas sur « Enregistrer ».")) return;
-    update({ subject: DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT, body: DEFAULT_PRIZE_WINNER_EMAIL_BODY });
+    update({ ...DEFAULT_PRIZE_WINNER_EMAILS[kind] });
   };
 
   const save = async () => {
@@ -110,9 +154,9 @@ export function PrizeWinnerEmailPanel() {
     setBusy("save");
     setError(null);
     try {
-      const template = await savePrizeWinnerEmailTemplate(form);
-      setSaved(template);
-      setForm(formFromTemplate(template));
+      const template = await savePrizeWinnerEmailTemplate(kind, form);
+      onSaved(template);
+      setForm(formFromTemplate(kind, template));
       setNotice(form.enabled ? "Modèle enregistré : il sera utilisé pour les prochains gagnants." : "Modèle enregistré mais inactif : le texte par défaut reste envoyé.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Enregistrement impossible.");
@@ -135,13 +179,10 @@ export function PrizeWinnerEmailPanel() {
     }
   };
 
-  if (loading) {
-    return <div className="rounded-[12px] border border-[#E8E8E4] bg-white p-5 text-[13px] text-[#666666]">Chargement du modèle…</div>;
-  }
-
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center gap-2 rounded-[12px] border border-[#E8E8E4] bg-white px-5 py-4 text-[12px] text-[#666666]">
+        <span className="w-full text-[13px] text-[#1A1A1A]"><span className="font-medium">{labels.title}</span> · {labels.description}</span>
         <span className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${saved?.enabled ? "bg-[#EAF3DE] text-[#3B6D11]" : "bg-[#F0F0EC] text-[#666666]"}`}>
           {saved?.enabled ? "Modèle personnalisé actif" : "Texte par défaut envoyé"}
         </span>
@@ -251,8 +292,8 @@ export function PrizeWinnerEmailPanel() {
             </div>
           </div>
           <p className="text-[11px] text-[#999999]">
-            Seuls les lots offerts par une enseigne utilisent ce modèle. Les lots du jeu du parrainage et les lots remis par
-            ProxiPlay gardent leur texte actuel. Si le modèle est absent, inactif ou illisible, le texte par défaut est envoyé.
+            Le modèle est choisi selon le réglage « Qui remet le lot » du jeu. Le jeu du parrainage garde son texte actuel.
+            Si le modèle est absent, inactif ou illisible, le texte par défaut est envoyé.
           </p>
         </div>
       </div>

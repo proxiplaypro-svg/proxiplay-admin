@@ -2,9 +2,15 @@ import { FirebaseError } from "firebase/app";
 import { httpsCallable } from "firebase/functions";
 import { auth } from "@/lib/firebase/auth";
 import { canonicalFunctionsClient } from "@/lib/firebase/functions";
-import type { PrizeWinnerEmailDraft, PrizeWinnerEmailTemplate } from "./prizeWinnerEmail";
+import type { PrizeWinnerEmailDraft, PrizeWinnerEmailKind, PrizeWinnerEmailTemplate } from "./prizeWinnerEmail";
 
-async function call(method: "GET" | "PUT", body?: unknown) {
+type ApiPayload = {
+  templates?: Record<PrizeWinnerEmailKind, PrizeWinnerEmailTemplate | null>;
+  template?: PrizeWinnerEmailTemplate | null;
+  error?: string;
+};
+
+async function call(method: "GET" | "PUT", body?: unknown): Promise<ApiPayload> {
   if (!auth.currentUser) throw new Error("Connexion admin requise.");
   const token = await auth.currentUser.getIdToken();
   const response = await fetch("/api/admin/prize-winner-email", {
@@ -13,17 +19,19 @@ async function call(method: "GET" | "PUT", body?: unknown) {
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   });
-  const payload = (await response.json().catch(() => ({}))) as { template?: PrizeWinnerEmailTemplate | null; error?: string };
+  const payload = (await response.json().catch(() => ({}))) as ApiPayload;
   if (!response.ok) throw new Error(payload.error || "Action impossible.");
-  return payload.template ?? null;
+  return payload;
 }
 
-export function loadPrizeWinnerEmailTemplate() {
-  return call("GET");
+/** Les deux modeles (null = jamais enregistre). */
+export async function loadPrizeWinnerEmailTemplates() {
+  const payload = await call("GET");
+  return { merchant: payload.templates?.merchant ?? null, platform: payload.templates?.platform ?? null };
 }
 
-export function savePrizeWinnerEmailTemplate(draft: PrizeWinnerEmailDraft & { enabled: boolean }) {
-  return call("PUT", draft);
+export async function savePrizeWinnerEmailTemplate(kind: PrizeWinnerEmailKind, draft: PrizeWinnerEmailDraft & { enabled: boolean }) {
+  return (await call("PUT", { ...draft, kind })).template ?? null;
 }
 
 /**

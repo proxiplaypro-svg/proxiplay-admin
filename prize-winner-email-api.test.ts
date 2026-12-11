@@ -19,8 +19,9 @@ let db: ReturnType<typeof import("./lib/firebase/admin-app").getAdminDb>;
 let adminToken = "";
 let playerToken = "";
 const docPath = "app_config/prize_winner_email";
+const platformPath = "app_config/prize_winner_email_platform";
 const url = "http://localhost/api/admin/prize-winner-email";
-const valid = { subject: "Bravo {{prenom}} !", body: "Bonjour {{prenom}},\r\nVotre code : {{code}}\n", enabled: true };
+const valid = { kind: "merchant", subject: "Bravo {{prenom}} !", body: "Bonjour {{prenom}},\r\nVotre code : {{code}}\n", enabled: true };
 
 function request(method: string, body?: unknown, token = adminToken) {
   return new NextRequest(url, {
@@ -49,7 +50,7 @@ test.before(async () => {
 });
 
 test.beforeEach(async () => {
-  await db.doc(docPath).delete();
+  await Promise.all([db.doc(docPath).delete(), db.doc(platformPath).delete()]);
 });
 
 test("refus non connecté (401) et non-admin (403), sans écriture", async () => {
@@ -59,6 +60,7 @@ test("refus non connecté (401) et non-admin (403), sans écriture", async () =>
   assert.equal((await PUT(request("PUT", valid, playerToken))).status, 403);
   assert.equal((await PUT(request("PUT", valid, "jeton-invalide"))).status, 401);
   assert.equal((await db.doc(docPath).get()).exists, false);
+  assert.equal((await db.doc(platformPath).get()).exists, false);
 });
 
 test("refus sans {{code}}, placeholder inconnu, champs invalides : 400, rien n'est écrit", async () => {
@@ -67,7 +69,9 @@ test("refus sans {{code}}, placeholder inconnu, champs invalides : 400, rien n'e
     { ...valid, body: "{{code}} {{montant}}" },
     { ...valid, subject: "" },
     { ...valid, enabled: "true" },
-    { subject: "Bravo", body: "{{code}}" },
+    { ...valid, kind: "partner" },
+    { ...valid, kind: undefined },
+    { subject: "Bravo", body: "{{code}}", enabled: true },
     "pas du json",
     [],
   ];
@@ -79,10 +83,11 @@ test("refus sans {{code}}, placeholder inconnu, champs invalides : 400, rien n'e
   const noCode = await PUT(request("PUT", { ...valid, body: "Bonjour" }));
   assert.match(((await noCode.json()) as { error: string }).error, /\{\{code\}\}/);
   assert.equal((await db.doc(docPath).get()).exists, false);
+  assert.equal((await db.doc(platformPath).get()).exists, false);
 });
 
 test("enregistrement OK : texte normalisé, auteur et date, relu par GET", async () => {
-  assert.deepEqual(await (await GET(request("GET"))).json(), { template: null });
+  assert.deepEqual(await (await GET(request("GET"))).json(), { templates: { merchant: null, platform: null } });
   const response = await PUT(request("PUT", valid));
   assert.equal(response.status, 200);
   const stored = (await db.doc(docPath).get()).data();
@@ -93,12 +98,26 @@ test("enregistrement OK : texte normalisé, auteur et date, relu par GET", async
   assert.equal(typeof stored?.updated_at?.toDate, "function");
   assert.deepEqual(Object.keys(stored ?? {}).sort(), ["body", "enabled", "subject", "updated_at", "updated_by"]);
 
-  const read = (await (await GET(request("GET"))).json()) as { template: Record<string, unknown> };
-  assert.equal(read.template.subject, "Bravo {{prenom}} !");
-  assert.equal(read.template.enabled, true);
-  assert.equal(read.template.updatedBy, "proxiplay.pro@gmail.com");
+  assert.equal((await db.doc(platformPath).get()).exists, false, "seul le modèle commerçant est écrit");
+
+  const read = (await (await GET(request("GET"))).json()) as { templates: Record<string, Record<string, unknown> | null> };
+  assert.equal(read.templates.merchant?.subject, "Bravo {{prenom}} !");
+  assert.equal(read.templates.merchant?.enabled, true);
+  assert.equal(read.templates.merchant?.updatedBy, "proxiplay.pro@gmail.com");
+  assert.equal(read.templates.platform, null);
 
   const disabled = await PUT(request("PUT", { ...valid, enabled: false }));
   assert.equal(disabled.status, 200);
   assert.equal((await db.doc(docPath).get()).data()?.enabled, false);
+});
+
+test("modèle ProxiPlay : enregistré dans son propre document", async () => {
+  const response = await PUT(request("PUT", { ...valid, kind: "platform", subject: "ProxiPlay vous offre {{lot}}" }));
+  assert.equal(response.status, 200);
+  assert.equal(((await response.json()) as { kind: string }).kind, "platform");
+  assert.equal((await db.doc(platformPath).get()).data()?.subject, "ProxiPlay vous offre {{lot}}");
+  assert.equal((await db.doc(docPath).get()).exists, false, "le modèle commerçant n'est pas touché");
+  const read = (await (await GET(request("GET"))).json()) as { templates: Record<string, Record<string, unknown> | null> };
+  assert.equal(read.templates.platform?.subject, "ProxiPlay vous offre {{lot}}");
+  assert.equal(read.templates.merchant, null);
 });

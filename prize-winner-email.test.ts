@@ -6,7 +6,11 @@ import test from "node:test";
 import {
   DEFAULT_PRIZE_WINNER_EMAIL_BODY,
   DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT,
+  DEFAULT_PRIZE_WINNER_EMAILS,
   insertPlaceholder,
+  isPrizeWinnerEmailKind,
+  PRIZE_WINNER_EMAIL_CONFIG_PATHS,
+  PRIZE_WINNER_EMAIL_KINDS,
   PRIZE_WINNER_EMAIL_PLACEHOLDERS,
   PRIZE_WINNER_EMAIL_SAMPLE_VALUES,
   readPrizeWinnerEmailTemplate,
@@ -34,6 +38,30 @@ test("texte par défaut : rendu identique au texte codé en dur de la Function",
     ].join("\n"),
   });
   assert.deepEqual(validatePrizeWinnerEmailDraft({ subject: DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT, body: DEFAULT_PRIZE_WINNER_EMAIL_BODY }), []);
+});
+
+test("texte par défaut ProxiPlay : rendu identique au texte codé en dur de la Function", () => {
+  assert.deepEqual(renderPrizeWinnerEmail(DEFAULT_PRIZE_WINNER_EMAILS.platform, values), {
+    subject: "Bravo Alice, vous avez gagné !",
+    body: [
+      "Bonjour Alice,",
+      "Félicitations, vous avez remporté Un croissant offert par Boulangerie Test",
+      "Remise organisée par ProxiPlay. Code : ABC123",
+      "Contactez ProxiPlay pour recevoir votre lot.",
+      "Continuez à jouer chaque jour pour multiplier vos chances !",
+      "À très vite sur ProxiPlay",
+    ].join("\n"),
+  });
+  assert.deepEqual(validatePrizeWinnerEmailDraft(DEFAULT_PRIZE_WINNER_EMAILS.platform), []);
+  assert.deepEqual(DEFAULT_PRIZE_WINNER_EMAILS.merchant, { subject: DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT, body: DEFAULT_PRIZE_WINNER_EMAIL_BODY });
+});
+
+test("types de modèle et documents", () => {
+  assert.deepEqual([...PRIZE_WINNER_EMAIL_KINDS], ["merchant", "platform"]);
+  assert.deepEqual(PRIZE_WINNER_EMAIL_CONFIG_PATHS, { merchant: "app_config/prize_winner_email", platform: "app_config/prize_winner_email_platform" });
+  assert.equal(isPrizeWinnerEmailKind("platform"), true);
+  assert.equal(isPrizeWinnerEmailKind("partner"), false);
+  assert.equal(isPrizeWinnerEmailKind(undefined), false);
 });
 
 test("modèle valide, placeholders multiples et répétés, sauts de ligne conservés", () => {
@@ -76,9 +104,13 @@ test("mêmes variables, textes, refus et rendu que le backend mobile", { skip: !
   assert.deepEqual([...mobile.kPrizeWinnerEmailPlaceholders], PRIZE_WINNER_EMAIL_PLACEHOLDERS.map((item) => item.name));
   assert.equal(mobile.kDefaultPrizeWinnerEmailSubject, DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT);
   assert.equal(mobile.kDefaultPrizeWinnerEmailBody, DEFAULT_PRIZE_WINNER_EMAIL_BODY);
+  assert.deepEqual([...mobile.kPrizeWinnerEmailKinds], [...PRIZE_WINNER_EMAIL_KINDS]);
+  assert.deepEqual({ ...mobile.kPrizeWinnerEmailConfigPaths }, PRIZE_WINNER_EMAIL_CONFIG_PATHS);
+  for (const kind of PRIZE_WINNER_EMAIL_KINDS) assert.deepEqual({ ...mobile.kDefaultPrizeWinnerEmails[kind] }, DEFAULT_PRIZE_WINNER_EMAILS[kind]);
   assert.deepEqual({ ...mobile.kPrizeWinnerEmailSampleValues }, PRIZE_WINNER_EMAIL_SAMPLE_VALUES);
   const drafts = [
     { subject: DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT, body: DEFAULT_PRIZE_WINNER_EMAIL_BODY },
+    DEFAULT_PRIZE_WINNER_EMAILS.platform,
     { subject: "  {{prenom}}\t{{ville}} ", body: "\r\n{{code}}\r\n\r\n{{lien_boutique}} {{enseigne}}  " },
     { subject: "", body: "" },
     { subject: "Bravo", body: "sans code" },
