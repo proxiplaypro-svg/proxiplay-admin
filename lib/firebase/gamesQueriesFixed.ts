@@ -32,6 +32,7 @@ import {
   validateGamePrizes,
 } from "./gamePrizeValidation";
 import { planGameFulfillment, resolveShopOwner } from "@/lib/admin/gameFulfillment";
+import { buildGameWinnerEmailField, GAME_WINNER_EMAIL_FIELD } from "@/lib/admin/prizeWinnerEmail";
 
 export * from "./gamesQueries";
 
@@ -259,6 +260,7 @@ export async function createGame(input: CreateGameInput): Promise<CreateGameResu
     secondaryPrizes: input.secondaryPrizes,
   });
   if (prizeValidationError) throw new Error(prizeValidationError);
+  const winnerEmail = input.winnerEmail ? buildGameWinnerEmailField(input.winnerEmail) : null;
 
   const merchantRef = doc(db, input.merchantCollectionName, input.merchantId);
   const merchantSnapshot = await getDoc(merchantRef);
@@ -323,6 +325,7 @@ export async function createGame(input: CreateGameInput): Promise<CreateGameResu
     access_mode: input.accessMode,
     fulfillment_type: fulfillment.fulfillmentType,
     ...(fulfillment.fulfillmentType === "partner" ? { partner_delivery_enabled: true } : {}),
+    ...(winnerEmail ? { [GAME_WINNER_EMAIL_FIELD]: { ...winnerEmail, updated_at: Timestamp.fromDate(now) } } : {}),
     ...(input.accessMode === "qr_only"
       ? { qr_consumes_participation: input.qrConsumesParticipation }
       : {}),
@@ -482,6 +485,10 @@ export async function duplicateGameDocument(
       ? { fulfillment_type: source.fulfillment_type }
       : {}),
     ...(source.partner_delivery_enabled === true ? { partner_delivery_enabled: true } : {}),
+    // L'email propre au jeu suit le jeu dans sa nouvelle edition.
+    ...(source[GAME_WINNER_EMAIL_FIELD] && typeof source[GAME_WINNER_EMAIL_FIELD] === "object"
+      ? { [GAME_WINNER_EMAIL_FIELD]: { ...source[GAME_WINNER_EMAIL_FIELD] } }
+      : {}),
     ...(readString(source.access_mode) === "qr_only"
       ? { qr_consumes_participation: source.qr_consumes_participation !== false }
       : {}),

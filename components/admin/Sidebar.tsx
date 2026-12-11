@@ -72,6 +72,7 @@ function buildSections(counts: { gamesToFix: number; merchantsWithoutGame: numbe
         { href: "/admin/publicite", label: "Publicités", icon: "▣" },
         { href: "/admin/qr-campaigns", label: "Campagnes & liens", icon: "▦" },
         { href: "/admin/notifications", label: "Notifications push", icon: "◯" },
+        { href: "/admin/email-gagnant", label: "Email gagnant", icon: "✉" },
       ],
     },
     {

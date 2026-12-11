@@ -847,6 +847,8 @@ export type CreateGameInput = {
   prizeDeliverer: PrizeDeliverer;
   /** Only used for a shop without an account and without an e-mail on its record. */
   partnerEmail: string;
+  /** Email propre au jeu (winner_email) ; absent/null : modele du type de lot. */
+  winnerEmail?: { subject: string; body: string } | null;
 };
 
 export type CreateGameResult = {
