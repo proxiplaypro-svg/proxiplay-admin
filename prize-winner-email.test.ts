@@ -4,6 +4,10 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import {
+  buildGameWinnerEmailField,
+  GAME_WINNER_EMAIL_FIELD,
+  prizeWinnerEmailKindForFulfillment,
+  readGameWinnerEmail,
   DEFAULT_PRIZE_WINNER_EMAIL_BODY,
   DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT,
   DEFAULT_PRIZE_WINNER_EMAILS,
@@ -108,6 +112,13 @@ test("mêmes variables, textes, refus et rendu que le backend mobile", { skip: !
   assert.deepEqual({ ...mobile.kPrizeWinnerEmailConfigPaths }, PRIZE_WINNER_EMAIL_CONFIG_PATHS);
   for (const kind of PRIZE_WINNER_EMAIL_KINDS) assert.deepEqual({ ...mobile.kDefaultPrizeWinnerEmails[kind] }, DEFAULT_PRIZE_WINNER_EMAILS[kind]);
   assert.deepEqual({ ...mobile.kPrizeWinnerEmailSampleValues }, PRIZE_WINNER_EMAIL_SAMPLE_VALUES);
+  assert.equal(mobile.kGameWinnerEmailField, GAME_WINNER_EMAIL_FIELD);
+  const stored = { [GAME_WINNER_EMAIL_FIELD]: buildGameWinnerEmailField({ subject: " Salut {{prenom}} ", body: "Code {{code}}\r\n" }) };
+  assert.deepEqual(
+    mobile.renderPrizeWinnerEmail(mobile.gameWinnerEmailConfig(stored), values),
+    renderPrizeWinnerEmail(readGameWinnerEmail(stored)!, values),
+    "l'email ecrit par l'Admin est celui que la Function envoie",
+  );
   const drafts = [
     { subject: DEFAULT_PRIZE_WINNER_EMAIL_SUBJECT, body: DEFAULT_PRIZE_WINNER_EMAIL_BODY },
     DEFAULT_PRIZE_WINNER_EMAILS.platform,
@@ -124,4 +135,41 @@ test("mêmes variables, textes, refus et rendu que le backend mobile", { skip: !
       assert.deepEqual(renderPrizeWinnerEmail(draft, values), mobile.renderPrizeWinnerEmail({ ...draft, enabled: true }, values));
     }
   }
+});
+
+test("email propre au jeu : écriture, lecture, modèle de départ", () => {
+  assert.equal(GAME_WINNER_EMAIL_FIELD, "winner_email");
+  assert.deepEqual(buildGameWinnerEmailField({ subject: " Bravo {{prenom}} ", body: "\r\nCode : {{code}}\r\n" }),
+    { subject: "Bravo {{prenom}}", body: "Code : {{code}}", enabled: true });
+  assert.throws(() => buildGameWinnerEmailField({ subject: "Bravo", body: "sans code" }), /Email au gagnant : .*\{\{code\}\}/);
+  assert.throws(() => buildGameWinnerEmailField({ subject: "", body: "{{code}}" }), /objet est obligatoire/);
+
+  assert.deepEqual(readGameWinnerEmail({ winner_email: { subject: "S", body: "B {{code}}", enabled: true } }), { subject: "S", body: "B {{code}}" });
+  for (const game of [null, undefined, {}, { winner_email: null }, { winner_email: "texte" },
+    { winner_email: { subject: "S", body: "B", enabled: false } }, { winner_email: { subject: 1, body: "B", enabled: true } }]) {
+    assert.equal(readGameWinnerEmail(game as Record<string, unknown> | null | undefined), null);
+  }
+
+  assert.equal(prizeWinnerEmailKindForFulfillment("platform"), "platform");
+  for (const type of ["merchant", "partner", undefined, null, ""]) assert.equal(prizeWinnerEmailKindForFulfillment(type), "merchant");
+});
+
+test("email propre au jeu : écrit à la création, recopié à la duplication, modifiable sur la fiche", async () => {
+  const { readFileSync } = await import("node:fs");
+  const fixed = readFileSync("lib/firebase/gamesQueriesFixed.ts", "utf8");
+  const create = fixed.slice(fixed.indexOf("export async function createGame"), fixed.indexOf("function timestampFromSource"));
+  assert.ok(create.indexOf("buildGameWinnerEmailField(input.winnerEmail)") < create.indexOf("batch.commit()"), "valide avant toute écriture");
+  assert.match(create, /\[GAME_WINNER_EMAIL_FIELD\]: \{ \.\.\.winnerEmail/);
+  const duplicate = fixed.slice(fixed.indexOf("export async function duplicateGameDocument"));
+  assert.match(duplicate, /\[GAME_WINNER_EMAIL_FIELD\]: \{ \.\.\.source\[GAME_WINNER_EMAIL_FIELD\] \}/);
+  assert.doesNotMatch(fixed.slice(fixed.indexOf("export async function updateGame"), fixed.indexOf("export async function createGame")),
+    /GAME_WINNER_EMAIL_FIELD|winner_email/, "la modale d'édition ne touche jamais à l'email du jeu");
+
+  const form = readFileSync("app/admin/games/NewGameForm.tsx", "utf8");
+  assert.match(form, /winnerEmail: winnerEmail\.enabled \? \{ subject: winnerEmail\.subject, body: winnerEmail\.body \} : null/);
+  const layout = readFileSync("app/admin/games/[gameId]/layout.tsx", "utf8");
+  assert.match(layout, /<GameWinnerEmailEditor gameId=\{gameId\} \/>/);
+  const editor = readFileSync("app/admin/games/[gameId]/GameWinnerEmailEditor.tsx", "utf8");
+  assert.match(editor, /\[GAME_WINNER_EMAIL_FIELD\]: deleteField\(\)/);
+  assert.match(editor, /buildGameWinnerEmailField\(value\)/);
 });

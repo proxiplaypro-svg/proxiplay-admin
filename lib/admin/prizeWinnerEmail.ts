@@ -4,6 +4,8 @@
 //   - merchant : commercant, partenaire ou non renseigne => app_config/prize_winner_email
 //   - platform : ProxiPlay                               => app_config/prize_winner_email_platform
 // Chaque document : {subject, body, enabled, updated_at, updated_by}.
+// Un jeu peut avoir son propre email (champ "winner_email" du jeu), qui passe
+// avant ces modeles.
 //
 // Miroir de firebase/functions/prize_winner_email_template.js (depot mobile) :
 // memes variables, memes limites, memes refus, meme rendu. Un test croise
@@ -166,6 +168,32 @@ export function insertPlaceholder(text: string, name: string, start: number, end
   const from = Math.max(0, Math.min(start, text.length));
   const to = Math.max(from, Math.min(end, text.length));
   return { text: `${text.slice(0, from)}${token}${text.slice(to)}`, cursor: from + token.length };
+}
+
+// Email propre a un jeu : champ "winner_email" du document jeu, meme forme
+// que les modeles. Cote Function : email du jeu, sinon modele du type de lot,
+// sinon texte par defaut.
+export const GAME_WINNER_EMAIL_FIELD = "winner_email";
+
+/** Modele de depart d'un jeu selon « Qui remet le lot » (fulfillment_type). */
+export function prizeWinnerEmailKindForFulfillment(fulfillmentType: unknown): PrizeWinnerEmailKind {
+  return fulfillmentType === "platform" ? "platform" : "merchant";
+}
+
+/** Valeur a ecrire dans le jeu ; leve l'erreur de validation sinon. */
+export function buildGameWinnerEmailField(draft: { subject?: unknown; body?: unknown }) {
+  const errors = validatePrizeWinnerEmailDraft(draft);
+  if (errors.length > 0) throw new Error(`Email au gagnant : ${errors[0]}`);
+  return { ...normalizePrizeWinnerEmailDraft(draft), enabled: true as const };
+}
+
+/** Email propre au jeu, ou null si le jeu n'en a pas (ou s'il est desactive). */
+export function readGameWinnerEmail(gameData: Record<string, unknown> | null | undefined): PrizeWinnerEmailDraft | null {
+  const value = gameData?.[GAME_WINNER_EMAIL_FIELD];
+  if (!value || typeof value !== "object") return null;
+  const { subject, body, enabled } = value as Record<string, unknown>;
+  if (enabled !== true || typeof subject !== "string" || typeof body !== "string") return null;
+  return { subject, body };
 }
 
 /** Lecture tolerante du document Firestore (null si absent). */

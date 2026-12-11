@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import GameWinnerEmailEditor from "./GameWinnerEmailEditor";
 import PrizeUsageDeadlineEditor from "./PrizeUsageDeadlineEditor";
 
 type GameLayoutProps = {
@@ -15,6 +16,7 @@ export default async function GameLayout({ children, params }: GameLayoutProps) 
     <>
       {children}
       <PrizeUsageDeadlineEditor gameId={gameId} />
+      <GameWinnerEmailEditor gameId={gameId} />
     </>
   );
 }

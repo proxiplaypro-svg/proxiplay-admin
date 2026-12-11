@@ -14,6 +14,19 @@ Le réglage « Qui remet le lot » du jeu (`fulfillment_type`, recopié sur chaq
 
 Au 11/12/2026, la plupart des gains n'ont pas ce réglage (1 810 sur 2 269) : ils reçoivent le modèle « commerçant ». Pour qu'un lot remis par ProxiPlay reçoive le modèle ProxiPlay, il faut que le jeu soit réglé sur « ProxiPlay » à sa création.
 
+## Email propre à un jeu (facultatif)
+
+Un jeu peut avoir son propre email, qui passe avant le modèle de son type :
+
+- à la création : bloc « Email au gagnant (facultatif) » du formulaire Nouveau jeu ;
+- après coup, y compris sur un jeu existant ou terminé : bloc « Email au gagnant » de la fiche du jeu (`/admin/games/[gameId]`). Décocher puis « Enregistrer » retire l'email propre au jeu.
+
+En cochant la case, le texte de départ est le modèle actif du type de lot (sinon le texte par défaut). Le texte est stocké dans le jeu, champ `winner_email` : `{subject, body, enabled: true, updated_at}`. Il est validé comme les modèles ({{code}} obligatoire, etc.). « Dupliquer » recopie ce champ dans la nouvelle édition. La modale d'édition de la liste des jeux n'y touche pas.
+
+Les règles actuelles autorisent déjà un admin à écrire ce champ, y compris sur un jeu finalisé : aucune règle à déployer. Les jeux sont lisibles publiquement : ce texte ne doit rien contenir de confidentiel.
+
+Ordre à l'envoi : email du jeu, sinon modèle du type de lot, sinon texte par défaut. Un email de jeu invalide ou désactivé est ignoré. Le jeu du parrainage n'est pas concerné. La Function lit déjà le jeu : aucune lecture Firestore en plus.
+
 ## Fonctionnement
 
 - Chaque document contient `{subject, body, enabled, updated_at, updated_by}`.
@@ -41,4 +54,4 @@ La logique de `lib/admin/prizeWinnerEmail.ts` reproduit celle du backend. Le tes
 
 Aucune règle Firestore à déployer pour cette fonctionnalité.
 
-Dans l'autre ordre, rien ne casse : sans document, la Function envoie le texte actuel. Sans la callable déployée, seul le bouton de test affiche une erreur.
+Dans l'autre ordre, rien ne casse : sans document, la Function envoie le texte actuel. En revanche, un email propre à un jeu saisi avant le déploiement de la Function n'est pas envoyé tant qu'elle n'est pas déployée : c'est le texte actuel qui part. Sans la callable déployée, seul le bouton de test affiche une erreur.

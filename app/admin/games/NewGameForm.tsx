@@ -22,6 +22,12 @@ import {
   shouldOfferInstantWinnerGeneration,
 } from "@/lib/admin/newGamePostCreation";
 import type { PrizeDeliverer } from "@/lib/admin/gameFulfillment";
+import { validatePrizeWinnerEmailDraft } from "@/lib/admin/prizeWinnerEmail";
+import {
+  emptyGameWinnerEmail,
+  GameWinnerEmailFields,
+  type GameWinnerEmailValue,
+} from "@/components/admin/GameWinnerEmailFields";
 
 type GameCollectionName = "games" | "jeux";
 type MerchantCollectionName = "enseignes" | "merchants";
@@ -110,6 +116,7 @@ export default function NewGameForm({
   titlePlaceholder,
 }: NewGameFormProps) {
   const [form, setForm] = useState<FormState>(emptyForm);
+  const [winnerEmail, setWinnerEmail] = useState<GameWinnerEmailValue>(emptyGameWinnerEmail);
   const [merchants, setMerchants] = useState<GameMerchantOption[]>([]);
   const [gameCollection, setGameCollection] = useState<GameCollectionName>("games");
   const [merchantCollection, setMerchantCollection] = useState<MerchantCollectionName>("enseignes");
@@ -213,6 +220,11 @@ export default function NewGameForm({
         }
       }
 
+      if (winnerEmail.enabled) {
+        const winnerEmailErrors = validatePrizeWinnerEmailDraft(winnerEmail);
+        if (winnerEmailErrors.length > 0) throw new Error(`Email au gagnant : ${winnerEmailErrors[0]}`);
+      }
+
       const configuredSecondaryPrizes = secondaryPrizes.filter((prize) => !isSecondaryPrizeEmpty(prize));
       const preparation = await createGameThenPreparePostCreation({
         accessMode,
@@ -235,6 +247,7 @@ export default function NewGameForm({
         restrictedToAdults: form.restrictedToAdults,
         prizeDeliverer: form.prizeDeliverer,
         partnerEmail: merchant.email ? "" : form.partnerEmail,
+        winnerEmail: winnerEmail.enabled ? { subject: winnerEmail.subject, body: winnerEmail.body } : null,
         secondaryPrizes: configuredSecondaryPrizes
           .map((prize) => ({
             name: prize.name.trim(),
@@ -471,6 +484,15 @@ export default function NewGameForm({
                 ))}
               </div>
             ) : null}
+          </div>
+
+          <div className="mt-5 rounded-[10px] border border-[#E8E8E4] bg-[#FAFAF8] p-4">
+            <p className="mb-3 text-[12px] font-medium text-[#666]">Email au gagnant (facultatif)</p>
+            <GameWinnerEmailFields
+              value={winnerEmail}
+              onChange={setWinnerEmail}
+              kind={form.prizeDeliverer === "proxiplay" ? "platform" : "merchant"}
+            />
           </div>
 
           {error ? <p className="mt-4 text-[13px] text-[#E24B4A]">{error}</p> : null}
