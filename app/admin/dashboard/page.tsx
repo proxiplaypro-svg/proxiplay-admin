@@ -8,7 +8,7 @@ const unavailableDashboard: ReliableDashboardSnapshot = {
   ready: false, referenceDate: null, referenceIsYesterday: false, weeklyPeriod: null, monthlyPeriod: null, daily: [],
   metrics: {
     registeredPlayers: null, uniquePlayersYesterday: null, uniquePlayersLastWeek: null, uniquePlayersLastMonth: null,
-    inactivePlayersLastMonth: null, participationsYesterday: null, participationsSinceLaunch: null, activeGames: null,
+    inactivePlayersLastMonth: null, participationsYesterday: null, newPlayersYesterday: null, activeGames: null,
   },
 };
 
