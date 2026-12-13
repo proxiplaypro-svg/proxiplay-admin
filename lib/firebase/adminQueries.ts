@@ -14,6 +14,7 @@ import {
   type DocumentReference,
 } from "firebase/firestore";
 import { db } from "./client-app";
+import { prizeSourceNames, prizeValueText } from "../admin/prizeSource";
 
 export type FirestoreSchemaDebugEntry = {
   collection: "games" | "prizes";
@@ -98,6 +99,11 @@ type FirestoreParticipantDocument = {
 type FirestorePrizeDocument = {
   winner_id?: DocumentReference | null;
   game_id?: DocumentReference | null;
+  enseigne_id?: DocumentReference | null;
+  fulfillment_type?: string;
+  monthly_challenge_id?: string;
+  referral_game_id?: string;
+  animation_id?: string;
   created_at?: Timestamp;
   created_time?: Timestamp;
   updated_at?: Timestamp;
@@ -604,14 +610,6 @@ function readDisplayText(value: string | undefined | null, fallback: string) {
   return normalizedValue && normalizedValue.length > 0 ? normalizedValue : fallback;
 }
 
-function formatCurrency(value: number) {
-  return new Intl.NumberFormat("fr-FR", {
-    style: "currency",
-    currency: "EUR",
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
 function readOptionalTimestamp(...values: Array<Timestamp | null | undefined>) {
   return values.find((value) => Boolean(value?.toMillis)) ?? null;
 }
@@ -650,16 +648,12 @@ function readPrizeCode(prize: FirestorePrizeDocument) {
   ) ?? "";
 }
 
-function readPrizeTypeLabel(prize: FirestorePrizeDocument) {
-  return readOptionalText(prize.prize_type, prize.type) ?? "Type inconnu";
-}
-
 function readPrizeValueLabel(prize: FirestorePrizeDocument, game: FirestoreGameDocument | null) {
   const rawValue = prize.prize_value ?? prize.value ?? game?.prize_value;
   const numericValue = typeof rawValue === "string" ? Number.parseFloat(rawValue) : rawValue;
 
   return typeof numericValue === "number" && Number.isFinite(numericValue)
-    ? formatCurrency(numericValue)
+    ? prizeValueText(numericValue)
     : "Valeur non renseignee";
 }
 
@@ -1651,6 +1645,21 @@ export async function getWinnersList(): Promise<AdminWinnerListItem[]> {
     }
   });
 
+  // Challenge prizes have no game: their shop is on the prize, their name on the campaign.
+  const challengePrizes = prizesSnapshot.docs
+    .map((prizeDoc) => prizeDoc.data() as FirestorePrizeDocument)
+    .filter((prize) => prize.prize_type === "monthly_challenge");
+  const challengeIds = [...new Set(challengePrizes.flatMap((prize) => prize.monthly_challenge_id || []))];
+  challengePrizes.forEach((prize) => {
+    if (prize.enseigne_id?.id) merchantIds.add(prize.enseigne_id.id);
+  });
+  const challengeTitles = new Map(
+    await Promise.all(challengeIds.map(async (challengeId) => {
+      const snapshot = await getDoc(doc(db, "monthly_challenges", challengeId));
+      return [challengeId, (snapshot.get("title") as string | undefined) ?? null] as const;
+    })),
+  );
+
   const merchantSnapshots = await Promise.all(
     [...merchantIds].map((merchantId) => getDoc(doc(db, "enseignes", merchantId))),
   );
@@ -1670,7 +1679,9 @@ export async function getWinnersList(): Promise<AdminWinnerListItem[]> {
     const gameId = gameRef?.id ?? null;
     const winner = winnerId ? (usersById.get(winnerId) ?? null) : null;
     const game = gameId ? (gamesById.get(gameId) ?? null) : null;
-    const merchantId = game?.enseigne_id?.id ?? null;
+    const merchantId = game?.enseigne_id?.id
+      ?? (prize.prize_type === "monthly_challenge" ? prize.enseigne_id?.id : null)
+      ?? null;
     const merchant = merchantId ? (merchantsById.get(merchantId) ?? null) : null;
     const wonAt = readOptionalTimestamp(
       prize.win_date,
@@ -1679,6 +1690,11 @@ export async function getWinnersList(): Promise<AdminWinnerListItem[]> {
       prize.updated_at,
     );
     const status = readPrizeStatus(prize);
+    const source = prizeSourceNames(prize, {
+      game,
+      shopName: merchant?.name ?? null,
+      challengeTitle: challengeTitles.get(prize.monthly_challenge_id ?? "") ?? null,
+    });
 
     return {
       id: prizeDoc.id,
@@ -1687,12 +1703,12 @@ export async function getWinnersList(): Promise<AdminWinnerListItem[]> {
       winnerEmail: readDisplayText(winner?.email, "Non renseigne"),
       winnerPhone: readDisplayText(winner?.phone_number ?? winner?.phone, "Non renseigne"),
       gameId,
-      gameName: readDisplayText(game?.name, "Jeu introuvable"),
+      gameName: source.gameName,
       merchantId,
-      merchantName: readDisplayText(game?.enseigne_name ?? merchant?.name, "Enseigne inconnue"),
+      merchantName: source.merchantName,
       prizeLabel: readPrizeLabel(prize),
       prizeCode: readPrizeCode(prize),
-      prizeTypeLabel: readPrizeTypeLabel(prize),
+      prizeTypeLabel: source.typeLabel,
       prizeValueLabel: readPrizeValueLabel(prize, game),
       wonAtLabel: wonAt ? formatDateTime(wonAt.toDate()) : "Date non renseignee",
       wonAtValue: wonAt?.toMillis() ?? 0,
