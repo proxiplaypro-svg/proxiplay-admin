@@ -63,6 +63,19 @@ export function defaultDescription(targetDays: string) {
   return `Jouez sur Proxiplay pendant au moins ${targetDays || "15"} jours différents pendant la période du jeu. Une seule journée est comptabilisée, quel que soit le nombre de parties jouées ce jour-là. Les joueurs ayant atteint l'objectif participent automatiquement au tirage au sort organisé à la fin du jeu.`;
 }
 
+/** Euros as typed ("11,90", "11.90", "100"); null when it is not an amount with at most two decimals. */
+function parseEuros(typed: string): number | null {
+  const amount = typed.replace(/[\s€]/g, "").replace(",", ".");
+  if (!amount) return 0;
+  return /^\d+(\.\d{1,2})?$/.test(amount) ? Number(amount) : null;
+}
+
+function formatEuros(value: unknown): string {
+  const amount = Number(value);
+  if (!(amount > 0)) return "";
+  return Number.isInteger(amount) ? String(amount) : amount.toFixed(2).replace(".", ",");
+}
+
 export function emptyForm(): MonthlyChallengeForm {
   return {
     id: null, type: "attendance", startDate: "", endDate: "", targetDays: "15", title: "", description: defaultDescription("15"),
@@ -110,7 +123,7 @@ export function formFromConfig(config: Config): MonthlyChallengeForm {
     description: text(config.description),
     prizeTitle: text(config.prize_title),
     prizeDescription: text(config.prize_description),
-    prizeValue: Number(config.prize_value) > 0 ? String(config.prize_value) : "",
+    prizeValue: formatEuros(config.prize_value),
     imageUrl: text(config.image_url),
     partnerShopId: shopId(config.enseigne_ref),
     enabled: config.enabled === true,
@@ -182,7 +195,7 @@ export function validateForm(form: MonthlyChallengeForm, today = parisDay(Date.n
   else if (days > 0 && target > days) errors.targetDays = `L'objectif (${target} jours) dépasse la durée de la période (${days} jours).`;
   if (!form.title.trim()) errors.title = "Le titre est obligatoire.";
   if (!form.prizeTitle.trim()) errors.prizeTitle = "Le lot est obligatoire.";
-  if (form.prizeValue && !(Number(form.prizeValue) >= 0)) errors.prizeValue = "La valeur du lot doit être un nombre positif.";
+  if (parseEuros(form.prizeValue) === null) errors.prizeValue = "La valeur du lot doit être un montant positif, avec deux décimales au maximum (exemple : 11,90).";
   if (form.type === "merchant" && !form.partnerShopId) errors.partnerShopId = "Choisissez le commerçant partenaire.";
   return errors;
 }
@@ -204,7 +217,7 @@ export function payloadFromForm(form: MonthlyChallengeForm, partner: { name: str
     description: form.description.trim(),
     prize_title: form.prizeTitle.trim(),
     prize_description: form.prizeDescription.trim(),
-    prize_value: form.prizeValue ? Number(form.prizeValue) : 0,
+    prize_value: parseEuros(form.prizeValue) ?? 0,
     image_url: form.imageUrl.trim(),
     enseigne_ref: form.partnerShopId ? `enseignes/${form.partnerShopId}` : null,
     enseigne_name: form.partnerShopId ? partner?.name ?? "" : "",

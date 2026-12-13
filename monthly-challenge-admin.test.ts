@@ -160,3 +160,25 @@ test("l'image se choisit avec un vrai bouton, accessible au clavier, qui affiche
   assert.match(manager, /Changer l&apos;image/);
   assert.match(manager, /imageFile\.name/);
 });
+
+test("valeur du lot : centimes conservés, point ou virgule, à l'envoi comme à la relecture", () => {
+  for (const [typed, sent, shown] of [
+    ["11,90", 11.9, "11,90"], ["11.90", 11.9, "11,90"], ["19,99", 19.99, "19,99"], ["0,50", 0.5, "0,50"], ["0.5", 0.5, "0,50"], ["100", 100, "100"], [" 11,90 € ", 11.9, "11,90"], ["", 0, ""],
+  ] as const) {
+    const form = { ...holidays, prizeValue: typed };
+    assert.deepEqual(validateForm(form, TODAY), {}, typed);
+    assert.equal(payloadFromForm(form).prize_value, sent, typed);
+    assert.equal(formFromConfig({ prize_value: sent }).prizeValue, shown, typed);
+  }
+});
+
+test("valeur du lot : une saisie douteuse est signalée, jamais remplacée en silence", () => {
+  for (const typed of ["abc", "11,905", "1,2,3", "11,", "-0,50", "1e3"]) {
+    assert.match(validateForm({ ...holidays, prizeValue: typed }, TODAY).prizeValue ?? "", /valeur du lot/, typed);
+  }
+});
+
+test("valeur du lot : champ texte décimal, car un champ numérique vide la virgule selon la langue du navigateur", () => {
+  const manager = readFileSync("components/admin/MonthlyChallengeManager.tsx", "utf8");
+  assert.match(manager, /type="text" inputMode="decimal"[^\n]*value=\{form\.prizeValue\}/);
+});

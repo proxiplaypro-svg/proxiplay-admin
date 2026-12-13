@@ -211,7 +211,7 @@ export default function MonthlyChallengeManager() {
         <Field label="Titre affiché au joueur" error={errors.title} wide><input value={form.title} disabled={readOnly} onChange={(event) => change({ title: event.target.value })} className={FIELD} /></Field>
         <Field label="Règlement / explication du jeu" wide><textarea value={form.description} disabled={readOnly} onChange={(event) => change({ description: event.target.value })} className={FIELD} rows={4} /></Field>
         <Field label="Lot à gagner" error={errors.prizeTitle}><input value={form.prizeTitle} disabled={readOnly} onChange={(event) => change({ prizeTitle: event.target.value })} className={FIELD} /></Field>
-        <Field label="Valeur du lot (€)" error={errors.prizeValue}><input type="number" min="0" step="1" value={form.prizeValue} disabled={readOnly} onChange={(event) => change({ prizeValue: event.target.value })} className={FIELD} /></Field>
+        <Field label="Valeur du lot (€)" error={errors.prizeValue}><input type="text" inputMode="decimal" placeholder="11,90" value={form.prizeValue} disabled={readOnly} onChange={(event) => change({ prizeValue: event.target.value })} className={FIELD} /></Field>
         <Field label="Détail du lot" wide><input value={form.prizeDescription} disabled={readOnly} onChange={(event) => change({ prizeDescription: event.target.value })} className={FIELD} /></Field>
         <Field label="Image affichée au joueur (5 Mo maximum)" error={errors.imageUrl} wide>
           <span className="relative flex flex-wrap items-center gap-3">
