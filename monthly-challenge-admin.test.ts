@@ -1,81 +1,153 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  challengeId,
+  campaignsFromDocs,
   challengeStatus,
+  editableScope,
   emptyForm,
+  formatPeriod,
   formFromConfig,
-  isLocked,
-  monthBounds,
+  hasErrors,
   payloadFromForm,
+  periodDays,
   stateFromConfig,
   validateForm,
 } from "./lib/admin/monthlyChallenge";
 
 const seconds = (iso: string) => ({ _seconds: Date.parse(iso) / 1000, _nanoseconds: 0 });
+const TODAY = "2026-12-13";
+const holidays = {
+  ...emptyForm(), startDate: "2026-12-13", endDate: "2027-01-17", targetDays: "15", title: "Défi des fêtes", prizeTitle: "Bon de 100 €",
+};
 
-test("identifiants et bornes de mois, y compris février et décembre", () => {
-  assert.equal(challengeId("attendance", "2026-11"), "2026-11");
-  assert.equal(challengeId("merchant", "2026-11"), "merchant_2026-11");
-  assert.deepEqual(monthBounds("2028-02"), { start: "2028-02-01", end: "2028-02-29" });
-  assert.deepEqual(monthBounds("2026-12"), { start: "2026-12-01", end: "2026-12-31" });
+test("13/12/2026 → 17/01/2027 avec 15 jours est accepté et envoyé comme une nouvelle campagne", () => {
+  assert.equal(periodDays(holidays.startDate, holidays.endDate), 36);
+  assert.deepEqual(validateForm(holidays, TODAY), {});
+  assert.equal(hasErrors(validateForm(holidays, TODAY)), false);
+  const payload = payloadFromForm(holidays);
+  assert.equal(payload.create, true);
+  assert.equal("challenge_id" in payload, false);
+  assert.equal("month" in payload, false);
+  // Midi UTC : toujours le bon jour à Paris.
+  assert.equal(payload.start_date, "2026-12-13T12:00:00Z");
+  assert.equal(payload.end_date, "2027-01-17T12:00:00Z");
+  assert.equal(payload.target_days, 15);
+  assert.equal(payload.enseigne_ref, null);
 });
 
-test("le partenaire est facultatif pour le Défi du mois, obligatoire pour le Commerçant du mois", () => {
-  const proxiplay = { ...emptyForm("attendance", "2026-11"), title: "Défi", prizeTitle: "Bon", enabled: true };
-  assert.equal(validateForm(proxiplay), null);
-  assert.equal(payloadFromForm(proxiplay).enseigne_ref, null);
-  const merchant = { ...proxiplay, type: "merchant" as const };
-  assert.match(validateForm(merchant) ?? "", /commerçant partenaire/);
+test("la durée reste exacte aux changements d'heure, d'année et en année bissextile", () => {
+  assert.equal(periodDays("2027-03-27", "2027-03-29"), 3);
+  assert.equal(periodDays("2027-10-30", "2027-11-01"), 3);
+  assert.equal(periodDays("2028-02-28", "2028-03-01"), 3);
+  assert.equal(periodDays("2026-12-13", "2027-12-13"), 366);
+  assert.equal(periodDays("2026-12-13", "2026-12-12"), 0);
+  assert.equal(periodDays("", "2026-12-12"), 0);
+});
+
+test("modifier une campagne existante envoie son identifiant, jamais une création", () => {
+  const payload: Record<string, unknown> = payloadFromForm({ ...holidays, id: "2026-12-13_2027-01-17" });
+  assert.equal(payload.create, false);
+  assert.equal(payload.challenge_id, "2026-12-13_2027-01-17");
+});
+
+test("chaque erreur est rattachée à son champ avec un message explicite", () => {
+  const check = (patch: object) => validateForm({ ...holidays, ...patch }, TODAY);
+  assert.match(check({ startDate: "" }).startDate ?? "", /date de début est obligatoire/);
+  assert.match(check({ endDate: "" }).endDate ?? "", /date de fin est obligatoire/);
+  assert.match(check({ endDate: "2026-12-12" }).endDate ?? "", /après la date de début/);
+  assert.match(check({ startDate: "2026-11-01", endDate: "2026-12-12" }).endDate ?? "", /déjà passée/);
+  assert.match(check({ targetDays: "0" }).targetDays ?? "", /au moins 1 jour/);
+  assert.match(check({ targetDays: "2.5" }).targetDays ?? "", /nombre entier/);
+  assert.match(check({ targetDays: "37" }).targetDays ?? "", /37 jours.*36 jours/);
+  assert.equal(check({ targetDays: "36" }).targetDays, undefined);
+  assert.match(check({ prizeValue: "-1" }).prizeValue ?? "", /valeur/);
+});
+
+test("titre et lot sont obligatoires, même pour un brouillon", () => {
+  const errors = validateForm({ ...holidays, enabled: false, title: " ", prizeTitle: "" }, TODAY);
+  assert.match(errors.title ?? "", /titre est obligatoire/);
+  assert.match(errors.prizeTitle ?? "", /lot est obligatoire/);
+});
+
+test("le partenaire est facultatif, sauf pour le type Commerçant partenaire", () => {
+  const merchant = { ...holidays, type: "merchant" as const };
+  assert.match(validateForm(merchant, TODAY).partnerShopId ?? "", /commerçant partenaire/);
   const withPartner = { ...merchant, partnerShopId: "shop1" };
-  assert.equal(validateForm(withPartner), null);
-  const payload = payloadFromForm(withPartner, "La Boutique");
-  assert.equal(payload.challenge_id, "merchant_2026-11");
+  assert.deepEqual(validateForm(withPartner, TODAY), {});
+  const payload = payloadFromForm(withPartner, { name: "La Boutique", image: "https://x.test/a.png" });
   assert.equal(payload.enseigne_ref, "enseignes/shop1");
   assert.equal(payload.enseigne_name, "La Boutique");
+  assert.equal(payload.enseigne_image, "https://x.test/a.png");
 });
 
-test("les dates sont envoyées à midi UTC pour rester le bon jour à Paris", () => {
-  const payload = payloadFromForm({ ...emptyForm("attendance", "2026-11"), title: "D", prizeTitle: "L" });
-  assert.equal(payload.start_date, "2026-11-01T12:00:00Z");
-  assert.equal(payload.end_date, "2026-11-30T12:00:00Z");
-});
-
-test("validations : période dans le mois, objectif réaliste, titre et lot pour activer", () => {
-  const base = { ...emptyForm("attendance", "2026-11"), title: "D", prizeTitle: "L", enabled: true };
-  assert.match(validateForm({ ...base, endDate: "2026-12-02" }) ?? "", /mois/);
-  assert.match(validateForm({ ...base, startDate: "2026-11-20", endDate: "2026-11-10" }) ?? "", /avant/);
-  assert.match(validateForm({ ...base, startDate: "2026-11-01", endDate: "2026-11-03", targetDays: "4" }) ?? "", /3 jours/);
-  assert.match(validateForm({ ...base, targetDays: "0" }) ?? "", /au moins 1/);
-  assert.match(validateForm({ ...base, title: "" }) ?? "", /obligatoires/);
-  assert.equal(validateForm({ ...base, title: "", enabled: false }), null);
-});
-
-test("relecture : dates au jour de Paris et partenaire depuis son chemin", () => {
+test("relecture : dates au jour de Paris, partenaire et identifiant conservés", () => {
   const form = formFromConfig({
-    enabled: true, title: "Défi", prize_title: "Bon", prize_value: 50, target_days: 8,
-    start_date: seconds("2026-10-31T23:00:00Z"), end_date: seconds("2026-11-29T23:00:00Z"),
-    enseigne_ref: "enseignes/shop1",
-  }, "merchant", "2026-11");
+    challenge_id: "2026-11", type: "merchant", enabled: true, title: "Défi", prize_title: "Bon", prize_value: 50, target_days: 8,
+    start_date: seconds("2026-10-31T23:00:00Z"), end_date: seconds("2027-01-29T23:00:00Z"), enseigne_ref: "enseignes/shop1",
+  });
+  assert.equal(form.id, "2026-11");
+  assert.equal(form.type, "merchant");
   assert.equal(form.startDate, "2026-11-01");
-  assert.equal(form.endDate, "2026-11-30");
+  assert.equal(form.endDate, "2027-01-30");
   assert.equal(form.partnerShopId, "shop1");
   assert.equal(form.targetDays, "8");
   assert.equal(form.prizeValue, "50");
 });
 
-test("statut et verrouillage : un défi commencé n'est arrêtable que par annulation", () => {
-  const start = Date.parse("2026-11-01T00:00:00+01:00");
-  const draw = Date.parse("2026-12-01T00:00:00+01:00");
-  const state = stateFromConfig({ enabled: true, updated_at: {}, start_date: { _seconds: start / 1000 }, draw_date: { _seconds: draw / 1000 } });
-  assert.equal(challengeStatus(state, start - 1), "scheduled");
-  assert.equal(isLocked(state, start - 1), false);
-  assert.equal(challengeStatus(state, start + 1), "running");
-  assert.equal(isLocked(state, start + 1), true);
-  assert.equal(challengeStatus(state, draw + 1), "awaiting_draw");
-  assert.equal(isLocked(state, draw + 1), true);
-  assert.equal(challengeStatus({ ...state, drawStatus: "completed" }, draw + 1), "drawn");
-  assert.equal(isLocked({ ...state, drawStatus: "completed" }, draw + 1), false);
-  assert.equal(challengeStatus({ ...state, enabled: false, cancelled: true }, start + 1), "cancelled");
-  assert.equal(challengeStatus({ ...state, enabled: false }, start + 1), "draft");
+test("une ancienne campagne au mois, sans dates, est lue sur son mois entier", () => {
+  const form = formFromConfig({ challenge_id: "2028-02", type: "restaurant", month: "2028-02", target_days: 3 });
+  assert.equal(form.startDate, "2028-02-01");
+  assert.equal(form.endDate, "2028-02-29");
+  assert.equal(form.type, "merchant");
+});
+
+test("l'historique liste toutes les campagnes, la plus récente d'abord, anciennes comprises", () => {
+  const campaigns = campaignsFromDocs([
+    { id: "2026-10", data: { title: "", enabled: false, start_date: { seconds: Date.parse("2026-10-28T23:00:00Z") / 1000 }, end_date: { seconds: Date.parse("2026-10-30T23:00:00Z") / 1000 } } },
+    { id: "2026-12-13_2027-01-17", data: { title: "Fêtes", enabled: true, start_date: { seconds: Date.parse("2026-12-12T23:00:00Z") / 1000 }, end_date: { seconds: Date.parse("2027-01-16T23:00:00Z") / 1000 } } },
+    { id: "restaurant_2026-08", data: { month: "2026-08", type: "restaurant" } },
+  ]);
+  assert.deepEqual(campaigns.map((campaign) => campaign.id), ["2026-12-13_2027-01-17", "2026-10", "restaurant_2026-08"]);
+  assert.equal(campaigns[0].label, "Fêtes — du 13/12/2026 au 17/01/2027");
+  assert.equal(campaigns[1].label, "Sans titre — du 29/10/2026 au 31/10/2026");
+  assert.equal(formatPeriod("2026-12-13", "2027-01-17"), "du 13/12/2026 au 17/01/2027");
+});
+
+test("statut et champs modifiables suivent les mêmes règles que le serveur", () => {
+  const config = { enabled: true, start_date: seconds("2026-12-12T23:00:00Z"), end_date: seconds("2027-01-16T23:00:00Z"), draw_date: seconds("2027-01-17T23:00:00Z") };
+  const at = (iso: string) => Date.parse(iso);
+  const state = stateFromConfig(config);
+  assert.equal(challengeStatus(state, at("2026-12-12T22:00:00Z")), "scheduled");
+  assert.equal(editableScope(state, at("2026-12-12T22:00:00Z")), "all");
+  assert.equal(challengeStatus(state, at("2027-01-01T00:00:00Z")), "running");
+  assert.equal(editableScope(state, at("2027-01-01T00:00:00Z")), "texts");
+  assert.equal(challengeStatus(state, at("2027-01-18T00:00:00Z")), "awaiting_draw");
+  assert.equal(editableScope(state, at("2027-01-18T00:00:00Z")), "texts");
+  const drawn = stateFromConfig({ ...config, draw_status: "completed" });
+  assert.equal(challengeStatus(drawn, at("2027-01-18T02:00:00Z")), "drawn");
+  assert.equal(editableScope(drawn, at("2027-01-18T02:00:00Z")), "none");
+  const cancelled = stateFromConfig({ ...config, enabled: false, cancelled: true });
+  assert.equal(challengeStatus(cancelled, at("2027-01-01T00:00:00Z")), "cancelled");
+  assert.equal(editableScope(cancelled, at("2027-01-01T00:00:00Z")), "none");
+  const draft = stateFromConfig({ ...config, enabled: false });
+  assert.equal(editableScope(draft, at("2027-01-01T00:00:00Z")), "all");
+  assert.equal(challengeStatus(draft, at("2027-01-18T00:00:00Z")), "ended");
+  assert.equal(editableScope(draft, at("2027-01-18T00:00:00Z")), "none");
+  assert.equal(editableScope(null, at("2027-01-18T00:00:00Z")), "all");
+});
+
+test("le premier jour, la campagne est en cours dès minuit à Paris, même si la date est stockée à midi", () => {
+  const state = stateFromConfig({ enabled: true, start_date: seconds("2026-12-13T12:00:00Z"), draw_date: seconds("2027-01-17T23:00:00Z") });
+  assert.equal(challengeStatus(state, Date.parse("2026-12-12T22:59:00Z")), "scheduled");
+  assert.equal(challengeStatus(state, Date.parse("2026-12-12T23:01:00Z")), "running");
+});
+
+test("les deux adresses ouvrent le même écran et l'ancienne route d'écriture directe n'existe plus", () => {
+  for (const page of ["app/admin/defi-du-mois/page.tsx", "app/admin/games/assiduite/page.tsx"]) {
+    assert.match(readFileSync(page, "utf8"), /MonthlyChallengeManager/);
+  }
+  assert.equal(existsSync("app/api/admin/monthly-challenge/route.ts"), false);
+  const manager = readFileSync("components/admin/MonthlyChallengeManager.tsx", "utf8");
+  assert.doesNotMatch(manager, /ce mois-ci|deleteDoc|setDoc|updateDoc/);
 });

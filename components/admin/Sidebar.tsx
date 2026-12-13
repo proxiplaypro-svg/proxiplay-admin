@@ -60,7 +60,7 @@ function buildSections(counts: { gamesToFix: number; merchantsWithoutGame: numbe
       items: [
         { href: "/admin/games", label: "Jeux", icon: "◧", badge: counts.gamesToFix > 0 ? { count: counts.gamesToFix, tone: "red" } : undefined },
         { href: "/admin/campaigns", label: "Campagnes & animations", icon: "◨" },
-        { href: "/admin/defi-du-mois", label: "Défi du mois", icon: "◇" },
+        { href: "/admin/defi-du-mois", label: "Défi d'assiduité", icon: "◇" },
         { href: "/admin/winners", label: "Lots & gagnants", icon: "◉" },
       ],
     },

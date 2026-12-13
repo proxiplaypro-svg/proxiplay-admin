@@ -876,7 +876,7 @@ function AdminGamesPageInner() {
             className="rounded-[8px] border border-[#E0E0DA] bg-white px-4 py-[10px] text-[12px] font-medium text-[#1A1A1A] transition hover:bg-[#FAFAF8]"
             href="/admin/games/assiduite"
           >
-            Bonus du mois
+            Défi d&apos;assiduité
           </Link>
           <Link
             className="rounded-[8px] border border-[#E0E0DA] bg-white px-4 py-[10px] text-[12px] font-medium text-[#1A1A1A] transition hover:bg-[#FAFAF8]"
