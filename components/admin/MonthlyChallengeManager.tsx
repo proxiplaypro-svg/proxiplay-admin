@@ -214,7 +214,11 @@ export default function MonthlyChallengeManager() {
         <Field label="Valeur du lot (€)" error={errors.prizeValue}><input type="number" min="0" step="1" value={form.prizeValue} disabled={readOnly} onChange={(event) => change({ prizeValue: event.target.value })} className={FIELD} /></Field>
         <Field label="Détail du lot" wide><input value={form.prizeDescription} disabled={readOnly} onChange={(event) => change({ prizeDescription: event.target.value })} className={FIELD} /></Field>
         <Field label="Image affichée au joueur (5 Mo maximum)" error={errors.imageUrl} wide>
-          <input key={selectedId ?? "new"} type="file" accept="image/*" disabled={readOnly} onChange={(event) => chooseImage(event.target.files?.[0] ?? null)} className="text-sm" />
+          <span className="relative flex flex-wrap items-center gap-3">
+            <input key={selectedId ?? "new"} type="file" accept="image/*" disabled={readOnly} onChange={(event) => chooseImage(event.target.files?.[0] ?? null)} className="peer sr-only" />
+            {!readOnly && <span className="cursor-pointer rounded border border-[#639922] px-4 py-2 text-sm font-medium text-[#3F6414] hover:bg-[#F4F9EC] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[#639922]">{imageFile || form.imageUrl ? <>Changer l&apos;image</> : "Ajouter une image"}</span>}
+            <span className="break-all text-sm text-[#666]">{imageFile ? imageFile.name : form.imageUrl ? "Image enregistrée" : "Aucune image"}</span>
+          </span>
         </Field>
         {form.imageUrl && !imageFile && <div className="flex items-center gap-3 md:col-span-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}

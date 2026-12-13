@@ -151,3 +151,12 @@ test("les deux adresses ouvrent le même écran et l'ancienne route d'écriture 
   const manager = readFileSync("components/admin/MonthlyChallengeManager.tsx", "utf8");
   assert.doesNotMatch(manager, /ce mois-ci|deleteDoc|setDoc|updateDoc/);
 });
+
+test("l'image se choisit avec un vrai bouton, accessible au clavier, qui affiche le fichier retenu", () => {
+  const manager = readFileSync("components/admin/MonthlyChallengeManager.tsx", "utf8");
+  assert.match(manager, /type="file"[^\n]*className="peer sr-only"/);
+  assert.match(manager, /peer-focus-visible:/);
+  assert.match(manager, /Ajouter une image/);
+  assert.match(manager, /Changer l&apos;image/);
+  assert.match(manager, /imageFile\.name/);
+});
