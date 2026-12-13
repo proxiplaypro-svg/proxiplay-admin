@@ -1,14 +1,15 @@
-// Monthly challenge ("Défi du mois" / "Commerçant du mois") as edited in the
-// web Admin. The callables (adminGet/UpsertMonthlyChallenge) remain the only
-// writers; this module only converts between the form and their payload.
+// Attendance campaigns ("Défi d'assiduité") as edited in the web Admin, on a
+// free period (start and end dates, any months or years). The server callable
+// adminUpsertMonthlyChallenge is the only writer and re-checks every rule; this
+// module converts between the form and its payload and explains errors early.
 
 export type MonthlyChallengeType = "attendance" | "merchant";
 
 export type MonthlyChallengeForm = {
+  id: string | null; // null = new campaign, its id is given by the server
   type: MonthlyChallengeType;
-  month: string; // YYYY-MM
-  startDate: string; // YYYY-MM-DD
-  endDate: string; // YYYY-MM-DD
+  startDate: string; // YYYY-MM-DD, Paris day
+  endDate: string; // YYYY-MM-DD, Paris day, included
   targetDays: string;
   title: string;
   description: string;
@@ -16,38 +17,60 @@ export type MonthlyChallengeForm = {
   prizeDescription: string;
   prizeValue: string;
   imageUrl: string;
-  partnerShopId: string; // "" = ProxiPlay challenge, no partner
+  partnerShopId: string; // "" = ProxiPlay campaign, no partner
   enabled: boolean;
 };
 
 export type MonthlyChallengeState = {
-  exists: boolean;
   enabled: boolean;
   cancelled: boolean;
   startMs: number | null;
-  drawMs: number | null;
+  drawMs: number | null; // midnight (Paris) after the last day
   drawStatus: string;
 };
 
-export function challengeId(type: MonthlyChallengeType, month: string) {
-  return type === "merchant" ? `merchant_${month}` : month;
+export type FormErrors = Partial<Record<keyof MonthlyChallengeForm, string>>;
+export type Campaign = { id: string; label: string; startDate: string; endDate: string };
+type Config = Record<string, unknown>;
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function dayNumber(day: string) {
+  return Math.round(Date.parse(`${day}T00:00:00Z`) / 86_400_000);
 }
 
-export function monthBounds(month: string) {
-  const [year, monthNumber] = month.split("-").map(Number);
-  const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
-  return { start: `${month}-01`, end: `${month}-${String(lastDay).padStart(2, "0")}` };
+/** Number of days from start to end, both included; 0 when not a valid period. */
+export function periodDays(startDate: string, endDate: string): number {
+  if (!DAY.test(startDate) || !DAY.test(endDate)) return 0;
+  return Math.max(0, dayNumber(endDate) - dayNumber(startDate) + 1);
 }
 
-export function emptyForm(type: MonthlyChallengeType, month: string): MonthlyChallengeForm {
-  const { start, end } = monthBounds(month);
+function frenchDay(day: string) {
+  return day.split("-").reverse().join("/");
+}
+
+export function formatPeriod(startDate: string, endDate: string) {
+  return startDate && endDate ? `du ${frenchDay(startDate)} au ${frenchDay(endDate)}` : "dates non définies";
+}
+
+export function parisDay(ms: number | null): string {
+  if (ms == null) return "";
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(new Date(ms));
+}
+
+export function defaultDescription(targetDays: string) {
+  return `Jouez sur Proxiplay pendant au moins ${targetDays || "15"} jours différents pendant la période du jeu. Une seule journée est comptabilisée, quel que soit le nombre de parties jouées ce jour-là. Les joueurs ayant atteint l'objectif participent automatiquement au tirage au sort organisé à la fin du jeu.`;
+}
+
+export function emptyForm(): MonthlyChallengeForm {
   return {
-    type, month, startDate: start, endDate: end, targetDays: "5", title: "", description: "",
+    id: null, type: "attendance", startDate: "", endDate: "", targetDays: "15", title: "", description: defaultDescription("15"),
     prizeTitle: "", prizeDescription: "", prizeValue: "", imageUrl: "", partnerShopId: "", enabled: false,
   };
 }
 
-// Callable responses carry Firestore timestamps as {_seconds} or {seconds}.
+// Callable responses carry Firestore timestamps as {_seconds}, the client SDK as {seconds}.
 export function toMillis(value: unknown): number | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;
@@ -55,36 +78,34 @@ export function toMillis(value: unknown): number | null {
   return seconds == null ? null : seconds * 1000;
 }
 
-// A calendar day in Paris, read from a stored instant.
-function parisDay(ms: number | null): string {
-  if (ms == null) return "";
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" })
-    .format(new Date(ms));
-}
-
 function text(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }
 
 function shopId(value: unknown): string {
-  if (value && typeof value === "object") {
-    const raw = value as Record<string, unknown>;
-    const path = text(raw.path) || text((raw._path as Record<string, unknown> | undefined)?.segments ? (raw._path as { segments: string[] }).segments.join("/") : "");
-    if (path.startsWith("enseignes/")) return path.slice("enseignes/".length);
-  }
-  const path = text(value);
+  const path = value && typeof value === "object" ? text((value as Record<string, unknown>).path) : text(value);
   return path.startsWith("enseignes/") ? path.slice("enseignes/".length) : "";
 }
 
-export function formFromConfig(config: Record<string, unknown>, type: MonthlyChallengeType, month: string): MonthlyChallengeForm {
-  const base = emptyForm(type, month);
-  const startMs = toMillis(config.start_date);
-  const endMs = toMillis(config.end_date);
+// Former campaigns may only carry a month: they cover it entirely.
+function periodOf(config: Config) {
+  const startDate = parisDay(toMillis(config.start_date));
+  const endDate = parisDay(toMillis(config.end_date));
+  if (startDate && endDate) return { startDate, endDate };
+  const month = text(config.month);
+  if (!/^\d{4}-\d{2}$/.test(month)) return { startDate, endDate };
+  const [year, monthNumber] = month.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  return { startDate: `${month}-01`, endDate: `${month}-${String(lastDay).padStart(2, "0")}` };
+}
+
+export function formFromConfig(config: Config): MonthlyChallengeForm {
   return {
-    ...base,
-    startDate: parisDay(startMs) || base.startDate,
-    endDate: parisDay(endMs) || base.endDate,
-    targetDays: config.target_days != null ? String(config.target_days) : base.targetDays,
+    ...emptyForm(),
+    ...periodOf(config),
+    id: text(config.challenge_id) || null,
+    type: config.type === "merchant" || config.type === "restaurant" ? "merchant" : "attendance",
+    targetDays: config.target_days != null ? String(config.target_days) : "15",
     title: text(config.title),
     description: text(config.description),
     prizeTitle: text(config.prize_title),
@@ -96,26 +117,33 @@ export function formFromConfig(config: Record<string, unknown>, type: MonthlyCha
   };
 }
 
-export function stateFromConfig(config: Record<string, unknown>, drawStatus = ""): MonthlyChallengeState {
+/** Every stored campaign, most recent first: the history is never trimmed. */
+export function campaignsFromDocs(docs: { id: string; data: Config }[]): Campaign[] {
+  return docs.map(({ id, data }) => {
+    const { startDate, endDate } = periodOf(data);
+    return { id, startDate, endDate, label: `${text(data.title) || "Sans titre"} — ${formatPeriod(startDate, endDate)}` };
+  }).sort((left, right) => right.startDate.localeCompare(left.startDate) || right.id.localeCompare(left.id));
+}
+
+export function stateFromConfig(config: Config): MonthlyChallengeState {
   return {
-    exists: Boolean(config.updated_at || config.enabled === true || text(config.title)),
     enabled: config.enabled === true,
     cancelled: config.cancelled === true,
     startMs: toMillis(config.start_date),
     drawMs: toMillis(config.draw_date),
-    drawStatus,
+    drawStatus: text(config.draw_status),
   };
 }
 
-export type ChallengeStatus = "draft" | "scheduled" | "running" | "awaiting_draw" | "drawn" | "cancelled";
+export type ChallengeStatus = "draft" | "scheduled" | "running" | "awaiting_draw" | "drawn" | "cancelled" | "ended";
 
 export function challengeStatus(state: MonthlyChallengeState, nowMs = Date.now()): ChallengeStatus {
+  const over = state.drawMs != null && nowMs >= state.drawMs;
   if (["completed", "no_eligible_users"].includes(state.drawStatus)) return "drawn";
   if (state.cancelled) return "cancelled";
-  if (!state.enabled) return "draft";
-  if (state.startMs != null && nowMs < state.startMs) return "scheduled";
-  if (state.drawMs != null && nowMs >= state.drawMs) return "awaiting_draw";
-  return "running";
+  if (!state.enabled) return over ? "ended" : "draft";
+  if (state.startMs != null && parisDay(nowMs) < parisDay(state.startMs)) return "scheduled";
+  return over ? "awaiting_draw" : "running";
 }
 
 export const STATUS_LABEL: Record<ChallengeStatus, string> = {
@@ -125,35 +153,49 @@ export const STATUS_LABEL: Record<ChallengeStatus, string> = {
   awaiting_draw: "Tirage en attente",
   drawn: "Tiré au sort",
   cancelled: "Annulé",
+  ended: "Terminé sans activation",
 };
 
-// Same rule as the server: once started and until drawn, the challenge can
-// only be stopped by an explicit cancellation.
-export function isLocked(state: MonthlyChallengeState, nowMs = Date.now()) {
+/**
+ * What may still be changed, as on the server: everything before the start,
+ * only the texts and the lot once started, nothing once it is history.
+ */
+export function editableScope(state: MonthlyChallengeState | null, nowMs = Date.now()): "all" | "texts" | "none" {
+  if (!state) return "all";
   const status = challengeStatus(state, nowMs);
-  return status === "running" || status === "awaiting_draw";
+  if (status === "draft" || status === "scheduled") return "all";
+  return status === "running" || status === "awaiting_draw" ? "texts" : "none";
 }
 
-export function validateForm(form: MonthlyChallengeForm): string | null {
-  if (!/^\d{4}-\d{2}$/.test(form.month)) return "Choisissez le mois du défi.";
-  if (!form.startDate || !form.endDate || form.startDate > form.endDate) return "La période doit commencer avant sa fin.";
-  if (!form.startDate.startsWith(form.month) || !form.endDate.startsWith(form.month)) return "La période doit rester dans le mois choisi.";
-  const days = Number(form.targetDays);
-  const periodDays = Math.round((Date.parse(`${form.endDate}T12:00:00Z`) - Date.parse(`${form.startDate}T12:00:00Z`)) / 86400000) + 1;
-  if (!Number.isInteger(days) || days < 1) return "L'objectif doit être d'au moins 1 jour.";
-  if (days > periodDays) return `L'objectif ne peut pas dépasser la durée de la période (${periodDays} jours).`;
-  if (form.type === "merchant" && !form.partnerShopId) return "Le Commerçant du mois nécessite un commerçant partenaire.";
-  if (form.enabled && (!form.title.trim() || !form.prizeTitle.trim())) return "Titre et lot sont obligatoires pour activer le défi.";
-  if (form.prizeValue && !(Number(form.prizeValue) >= 0)) return "La valeur du lot doit être un nombre.";
-  return null;
+export function validateForm(form: MonthlyChallengeForm, today = parisDay(Date.now())): FormErrors {
+  const errors: FormErrors = {};
+  if (!DAY.test(form.startDate)) errors.startDate = "La date de début est obligatoire.";
+  if (!DAY.test(form.endDate)) errors.endDate = "La date de fin est obligatoire.";
+  const days = periodDays(form.startDate, form.endDate);
+  if (!errors.startDate && !errors.endDate) {
+    if (days < 1) errors.endDate = "La date de fin doit être le même jour ou après la date de début.";
+    else if (!form.id && form.endDate < today) errors.endDate = "La date de fin est déjà passée.";
+  }
+  const target = Number(form.targetDays);
+  if (!form.targetDays.trim() || !Number.isInteger(target)) errors.targetDays = "L'objectif doit être un nombre entier de jours.";
+  else if (target < 1) errors.targetDays = "L'objectif doit être d'au moins 1 jour.";
+  else if (days > 0 && target > days) errors.targetDays = `L'objectif (${target} jours) dépasse la durée de la période (${days} jours).`;
+  if (!form.title.trim()) errors.title = "Le titre est obligatoire.";
+  if (!form.prizeTitle.trim()) errors.prizeTitle = "Le lot est obligatoire.";
+  if (form.prizeValue && !(Number(form.prizeValue) >= 0)) errors.prizeValue = "La valeur du lot doit être un nombre positif.";
+  if (form.type === "merchant" && !form.partnerShopId) errors.partnerShopId = "Choisissez le commerçant partenaire.";
+  return errors;
+}
+
+export function hasErrors(errors: FormErrors) {
+  return Object.keys(errors).length > 0;
 }
 
 // Dates are sent at noon UTC so the server always reads the chosen Paris day.
-export function payloadFromForm(form: MonthlyChallengeForm, partnerName = "") {
+export function payloadFromForm(form: MonthlyChallengeForm, partner: { name: string; image: string } | null = null) {
   return {
-    challenge_id: challengeId(form.type, form.month),
+    ...(form.id ? { create: false, challenge_id: form.id } : { create: true }),
     type: form.type,
-    month: form.month,
     enabled: form.enabled,
     start_date: `${form.startDate}T12:00:00Z`,
     end_date: `${form.endDate}T12:00:00Z`,
@@ -165,6 +207,7 @@ export function payloadFromForm(form: MonthlyChallengeForm, partnerName = "") {
     prize_value: form.prizeValue ? Number(form.prizeValue) : 0,
     image_url: form.imageUrl.trim(),
     enseigne_ref: form.partnerShopId ? `enseignes/${form.partnerShopId}` : null,
-    enseigne_name: form.partnerShopId ? partnerName : "",
+    enseigne_name: form.partnerShopId ? partner?.name ?? "" : "",
+    enseigne_image: form.partnerShopId ? partner?.image ?? "" : "",
   };
 }
