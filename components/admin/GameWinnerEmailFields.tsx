@@ -27,14 +27,16 @@ async function startingText(kind: PrizeWinnerEmailKind): Promise<PrizeWinnerEmai
 }
 
 /**
- * Email propre a un jeu (champ winner_email du jeu). Decoche : le jeu envoie
+ * Email propre a un jeu ou a un defi (champ winner_email). Decoche : il envoie
  * le modele de son type de lot (page « Email gagnant »).
  */
-export function GameWinnerEmailFields({ value, onChange, kind, disabled = false }: {
+export function GameWinnerEmailFields({ value, onChange, kind, disabled = false, target = "jeu", previewValues }: {
   value: GameWinnerEmailValue;
   onChange: (value: GameWinnerEmailValue) => void;
   kind: PrizeWinnerEmailKind;
   disabled?: boolean;
+  target?: "jeu" | "défi";
+  previewValues?: Partial<Record<string, string>>;
 }) {
   const [loading, setLoading] = useState(false);
   const modelTitle = PRIZE_WINNER_EMAIL_KIND_LABELS[kind].title;
@@ -63,11 +65,11 @@ export function GameWinnerEmailFields({ value, onChange, kind, disabled = false 
           onChange={(event) => void toggle(event.target.checked)}
         />
         <span>
-          Personnaliser l&apos;email envoyé au gagnant de ce jeu
+          Personnaliser l&apos;email envoyé au gagnant de ce {target}
           <span className="block text-[12px] text-[#666666]">
             {loading
               ? "Chargement du texte de départ…"
-              : `Décoché : ce jeu envoie le modèle « ${modelTitle} » de la page Email gagnant.`}
+              : `Décoché : ce ${target} envoie le modèle « ${modelTitle} » de la page Email gagnant.`}
           </span>
         </span>
       </label>
@@ -83,7 +85,8 @@ export function GameWinnerEmailFields({ value, onChange, kind, disabled = false 
           </div>
           <PrizeWinnerEmailPreview
             draft={value}
-            footer="Ce texte remplace le modèle pour les gagnants de ce jeu uniquement. S'il devient invalide, le modèle est envoyé."
+            values={previewValues}
+            footer={`Ce texte remplace le modèle pour ${target === "jeu" ? "les gagnants de ce jeu" : "le gagnant de ce défi"} uniquement. S'il devient invalide, le modèle est envoyé.`}
           />
         </div>
       ) : null}

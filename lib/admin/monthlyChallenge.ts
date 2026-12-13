@@ -4,6 +4,14 @@
 // module converts between the form and its payload and explains errors early.
 
 import { formatEuros, parseEuros } from "./euros";
+import {
+  normalizePrizeWinnerEmailDraft,
+  PRIZE_WINNER_EMAIL_SAMPLE_VALUES,
+  prizeWinnerEmailKindForFulfillment,
+  readGameWinnerEmail,
+  validatePrizeWinnerEmailDraft,
+  type PrizeWinnerEmailDraft,
+} from "./prizeWinnerEmail";
 
 export type MonthlyChallengeType = "attendance" | "merchant";
 
@@ -21,6 +29,7 @@ export type MonthlyChallengeForm = {
   imageUrl: string;
   partnerShopId: string; // "" = ProxiPlay campaign, no partner
   enabled: boolean;
+  winnerEmail: PrizeWinnerEmailDraft & { enabled: boolean }; // disabled = model of the lot type, as for a game
 };
 
 export type MonthlyChallengeState = {
@@ -68,7 +77,7 @@ export function defaultDescription(targetDays: string) {
 export function emptyForm(): MonthlyChallengeForm {
   return {
     id: null, type: "attendance", startDate: "", endDate: "", targetDays: "15", title: "", description: defaultDescription("15"),
-    prizeTitle: "", prizeDescription: "", prizeValue: "", imageUrl: "", partnerShopId: "", enabled: false,
+    prizeTitle: "", prizeDescription: "", prizeValue: "", imageUrl: "", partnerShopId: "", enabled: false, winnerEmail: { enabled: false, subject: "", body: "" },
   };
 }
 
@@ -102,8 +111,10 @@ function periodOf(config: Config) {
 }
 
 export function formFromConfig(config: Config): MonthlyChallengeForm {
+  const ownEmail = readGameWinnerEmail(config);
   return {
     ...emptyForm(),
+    ...(ownEmail ? { winnerEmail: { ...ownEmail, enabled: true } } : {}),
     ...periodOf(config),
     id: text(config.challenge_id) || null,
     type: config.type === "merchant" || config.type === "restaurant" ? "merchant" : "attendance",
@@ -186,7 +197,22 @@ export function validateForm(form: MonthlyChallengeForm, today = parisDay(Date.n
   if (!form.prizeTitle.trim()) errors.prizeTitle = "Le lot est obligatoire.";
   if (parseEuros(form.prizeValue) === null) errors.prizeValue = "La valeur du lot doit être un montant positif, avec deux décimales au maximum (exemple : 11,90).";
   if (form.type === "merchant" && !form.partnerShopId) errors.partnerShopId = "Choisissez le commerçant partenaire.";
+  const emailErrors = form.winnerEmail.enabled ? validatePrizeWinnerEmailDraft(form.winnerEmail) : [];
+  if (emailErrors.length > 0) errors.winnerEmail = emailErrors[0];
   return errors;
+}
+
+/** Who hands the lot over decides the model: the partner shop, otherwise ProxiPlay. */
+export function winnerEmailKind(form: MonthlyChallengeForm) {
+  return prizeWinnerEmailKindForFulfillment(form.partnerShopId ? "merchant" : "platform");
+}
+
+export function winnerEmailPreviewValues(form: MonthlyChallengeForm, partnerName: string | null) {
+  return {
+    ...PRIZE_WINNER_EMAIL_SAMPLE_VALUES,
+    ...(form.prizeTitle.trim() ? { lot: form.prizeTitle.trim() } : {}),
+    ...(form.partnerShopId ? { enseigne: partnerName ?? "" } : { enseigne: "ProxiPlay", lien_boutique: "Lien indisponible" }),
+  };
 }
 
 export function hasErrors(errors: FormErrors) {
@@ -211,5 +237,6 @@ export function payloadFromForm(form: MonthlyChallengeForm, partner: { name: str
     enseigne_ref: form.partnerShopId ? `enseignes/${form.partnerShopId}` : null,
     enseigne_name: form.partnerShopId ? partner?.name ?? "" : "",
     enseigne_image: form.partnerShopId ? partner?.image ?? "" : "",
+    winner_email: form.winnerEmail.enabled ? { ...normalizePrizeWinnerEmailDraft(form.winnerEmail), enabled: true } : null,
   };
 }

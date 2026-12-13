@@ -6,6 +6,8 @@ import { httpsCallable } from "firebase/functions";
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { db, storage } from "@/lib/firebase/client-app";
 import { canonicalFunctionsClient } from "@/lib/firebase/functions";
+import { sendPrizeWinnerEmailTest } from "@/lib/admin/prizeWinnerEmailClient";
+import { GameWinnerEmailFields } from "@/components/admin/GameWinnerEmailFields";
 import {
   campaignsFromDocs,
   challengeStatus,
@@ -20,6 +22,8 @@ import {
   stateFromConfig,
   STATUS_LABEL,
   validateForm,
+  winnerEmailKind,
+  winnerEmailPreviewValues,
   type Campaign,
   type FormErrors,
   type MonthlyChallengeForm,
@@ -157,6 +161,17 @@ export default function MonthlyChallengeManager() {
     await send(form, {}, "Campagne enregistrée.");
   }
 
+  // Example data, sent to the signed-in admin only (same callable as the games).
+  async function sendTestEmail() {
+    setSaving(true); setError(null); setFeedback(null);
+    try {
+      const { to } = await sendPrizeWinnerEmailTest({ subject: form.winnerEmail.subject, body: form.winnerEmail.body });
+      setFeedback(`Email de test envoyé à ${to}, avec des données fictives.`);
+    } catch (testError) {
+      setError(errorMessage(testError, "Envoi impossible."));
+    } finally { setSaving(false); }
+  }
+
   async function cancelCampaign() {
     if (!window.confirm("Annuler cette campagne ? La progression s'arrête et AUCUN tirage n'aura lieu, même pour les joueurs déjà qualifiés. Cette action est définitive.")) return;
     await send({ ...form, enabled: false }, { cancel: true }, "Campagne annulée.");
@@ -227,6 +242,18 @@ export default function MonthlyChallengeManager() {
         </div>}
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} disabled={periodLocked} onChange={(event) => change({ enabled: event.target.checked })} />Campagne active</label>
       </div>
+      <fieldset disabled={readOnly} className="mt-6 rounded-[10px] border border-[#E8E8E4] bg-[#FAFAF8] p-4">
+        <p className="mb-3 text-sm font-medium">Email au gagnant (facultatif, modifiable jusqu&apos;au tirage)</p>
+        <GameWinnerEmailFields
+          target="défi"
+          value={form.winnerEmail}
+          onChange={(winnerEmail) => change({ winnerEmail })}
+          kind={winnerEmailKind(form)}
+          disabled={saving || readOnly}
+          previewValues={winnerEmailPreviewValues(form, shops.find((shop) => shop.id === form.partnerShopId)?.name ?? null)}
+        />
+        {form.winnerEmail.enabled && !readOnly && <button type="button" disabled={saving || Boolean(validateForm(form).winnerEmail)} onClick={() => void sendTestEmail()} className="mt-4 rounded border bg-white px-4 py-2 text-sm disabled:opacity-60">M&apos;envoyer un test</button>}
+      </fieldset>
       {!readOnly && <div className="mt-6 flex flex-wrap gap-3">
         <button type="button" disabled={saving} onClick={() => void save()} className="rounded bg-[#639922] px-4 py-2 text-sm font-medium text-white disabled:opacity-60">{saving ? "Enregistrement…" : "Enregistrer"}</button>
         {running && <button type="button" disabled={saving} onClick={() => void cancelCampaign()} className="rounded border border-red-300 px-4 py-2 text-sm text-red-700">Annuler la campagne</button>}

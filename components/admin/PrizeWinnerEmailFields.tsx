@@ -102,8 +102,8 @@ export function PrizeWinnerEmailTextFields({ draft, onChange, bodyRows = 12 }: {
 }
 
 /** Apercu avec les donnees d'exemple, tel que le joueur le recevra. */
-export function PrizeWinnerEmailPreview({ draft, footer }: { draft: PrizeWinnerEmailDraft; footer?: ReactNode }) {
-  const preview = useMemo(() => renderPrizeWinnerEmail(draft), [draft]);
+export function PrizeWinnerEmailPreview({ draft, footer, values }: { draft: PrizeWinnerEmailDraft; footer?: ReactNode; values?: Partial<Record<string, string>> }) {
+  const preview = useMemo(() => renderPrizeWinnerEmail(draft, values), [draft, values]);
   return (
     <div className="grid content-start gap-3">
       <div>
