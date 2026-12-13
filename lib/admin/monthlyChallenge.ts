@@ -3,6 +3,8 @@
 // adminUpsertMonthlyChallenge is the only writer and re-checks every rule; this
 // module converts between the form and its payload and explains errors early.
 
+import { formatEuros, parseEuros } from "./euros";
+
 export type MonthlyChallengeType = "attendance" | "merchant";
 
 export type MonthlyChallengeForm = {
@@ -63,19 +65,6 @@ export function defaultDescription(targetDays: string) {
   return `Jouez sur Proxiplay pendant au moins ${targetDays || "15"} jours différents pendant la période du jeu. Une seule journée est comptabilisée, quel que soit le nombre de parties jouées ce jour-là. Les joueurs ayant atteint l'objectif participent automatiquement au tirage au sort organisé à la fin du jeu.`;
 }
 
-/** Euros as typed ("11,90", "11.90", "100"); null when it is not an amount with at most two decimals. */
-function parseEuros(typed: string): number | null {
-  const amount = typed.replace(/[\s€]/g, "").replace(",", ".");
-  if (!amount) return 0;
-  return /^\d+(\.\d{1,2})?$/.test(amount) ? Number(amount) : null;
-}
-
-function formatEuros(value: unknown): string {
-  const amount = Number(value);
-  if (!(amount > 0)) return "";
-  return Number.isInteger(amount) ? String(amount) : amount.toFixed(2).replace(".", ",");
-}
-
 export function emptyForm(): MonthlyChallengeForm {
   return {
     id: null, type: "attendance", startDate: "", endDate: "", targetDays: "15", title: "", description: defaultDescription("15"),
@@ -123,7 +112,7 @@ export function formFromConfig(config: Config): MonthlyChallengeForm {
     description: text(config.description),
     prizeTitle: text(config.prize_title),
     prizeDescription: text(config.prize_description),
-    prizeValue: formatEuros(config.prize_value),
+    prizeValue: Number(config.prize_value) > 0 ? formatEuros(Number(config.prize_value)) : "",
     imageUrl: text(config.image_url),
     partnerShopId: shopId(config.enseigne_ref),
     enabled: config.enabled === true,

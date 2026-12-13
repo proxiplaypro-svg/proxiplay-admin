@@ -20,6 +20,7 @@ import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { db, storage } from "@/lib/firebase/client-app";
 import { buildMainPrizeEditFields, resolveMainPrizeFields, validateGamePrizes } from "@/lib/firebase/gamePrizeValidation";
 import { deriveGameFinalization } from "@/lib/firebase/gamesQueries";
+import { formatEuros, parseEuros } from "@/lib/admin/euros";
 
 type GameEditPageProps = {
   params: Promise<{
@@ -125,7 +126,7 @@ function buildInitialForm(game: FirestoreGameEditDocument): GameFormState {
     status: deriveStatus(game),
     mainPrizeValue:
       typeof game.prize_value === "number" && Number.isFinite(game.prize_value)
-        ? String(game.prize_value)
+        ? formatEuros(game.prize_value)
         : "",
     hasMainPrize,
     ...mainPrize,
@@ -449,9 +450,9 @@ export default function EditGamePage({ params }: GameEditPageProps) {
 
     try {
       const gameRef = doc(db, "games", game.id);
-      const prizeValue = form.mainPrizeValue.trim() ? Number(form.mainPrizeValue) : null;
-      if (form.hasMainPrize && prizeValue !== null && (!Number.isFinite(prizeValue) || prizeValue < 0)) {
-        setValidationErrors(["La valeur du lot principal doit etre un nombre valide."]);
+      const prizeValue = form.mainPrizeValue.trim() ? parseEuros(form.mainPrizeValue) : null;
+      if (form.hasMainPrize && form.mainPrizeValue.trim() && prizeValue === null) {
+        setValidationErrors(["La valeur du lot principal doit etre un montant positif, avec deux decimales au maximum (exemple : 11,90)."]);
         setIsSubmitting(false);
         return;
       }
@@ -666,9 +667,8 @@ export default function EditGamePage({ params }: GameEditPageProps) {
               <span className="search-label">Valeur du lot principal</span>
               <input
                 className="search-input"
-                type="number"
-                min="0"
-                step="1"
+                type="text"
+                inputMode="decimal"
                 value={form.mainPrizeValue}
                 onChange={(event) => handleChange("mainPrizeValue", event.target.value)}
                 disabled={isSubmitting}
