@@ -14,7 +14,7 @@ test("the Dashboard maps closed-period metrics and keeps incomplete values unava
   assert.equal(complete.ready, true);
   assert.deepEqual(complete.metrics, {
     registeredPlayers: 10, uniquePlayersLastWeek: 4, uniquePlayersLastMonth: 6, inactivePlayersLastMonth: 4,
-    participationsYesterday: 9, participationsSinceLaunch: 99, activeGames: 2,
+    participationsYesterday: 9, newPlayersYesterday: null, activeGames: 2,
     // Comes from analytics_daily (added on main by 26411f0): no daily document here.
     uniquePlayersYesterday: null,
   });
