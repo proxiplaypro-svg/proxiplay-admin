@@ -9,7 +9,8 @@ import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { db, firebaseApp, storage } from "@/lib/firebase/client-app";
 import { auth } from "@/lib/firebase/auth";
 
-type ReferralGameStatus = "draft" | "active" | "suspended" | "ended";
+// "ended_hidden": ended game taken off the app's Home. Display only.
+type ReferralGameStatus = "draft" | "active" | "suspended" | "ended" | "ended_hidden";
 const referralFunctions = getFunctions(firebaseApp, "us-central1");
 const drawReferralGame = httpsCallable<{ gameId: string }, { status: string }>(referralFunctions, "adminDrawReferralGameWinner");
 const repairReferralGameDraw = httpsCallable<{ gameId: string }, { status: string }>(referralFunctions, "adminRepairReferralGameDraw");
@@ -66,7 +67,7 @@ function mapReferralGame(id: string, data: Record<string, unknown>): ReferralGam
     prizeDescription: readText(data.prize_description),
     prizeValue: readNumber(data.prize_value),
     imageUrl: readText(data.image_url),
-    status: (["draft", "active", "suspended", "ended"] as const).includes(data.status as ReferralGameStatus)
+    status: (["draft", "active", "suspended", "ended", "ended_hidden"] as const).includes(data.status as ReferralGameStatus)
       ? (data.status as ReferralGameStatus)
       : "draft",
     startDate: readTimestamp(data.start_date)?.toDate().toISOString() ?? null,
@@ -116,6 +117,7 @@ const statusLabels: Record<ReferralGameStatus, string> = {
   active: "Actif",
   suspended: "Suspendu",
   ended: "Terminé",
+  ended_hidden: "Terminé · masqué",
 };
 
 const statusStyles: Record<ReferralGameStatus, string> = {
@@ -123,6 +125,7 @@ const statusStyles: Record<ReferralGameStatus, string> = {
   active: "bg-[#EAF3DE] text-[#3B6D11]",
   suspended: "bg-[#FBF3DD] text-[#8A6A10]",
   ended: "bg-[#EFE7FB] text-[#7C5CBF]",
+  ended_hidden: "bg-[#F0F0EC] text-[#666]",
 };
 
 // Same rule as the draw engine: an active or closed game, once its end date is
@@ -131,6 +134,11 @@ function canDrawNow(game: ReferralGame, nowMs = Date.now()): boolean {
   if (game.winnerUid || ["completed", "no_eligible_entries"].includes(game.drawStatus ?? "")) return false;
   const endMs = game.endDate ? new Date(game.endDate).getTime() : NaN;
   return (game.status === "active" || game.status === "ended") && !Number.isNaN(endMs) && endMs <= nowMs;
+}
+
+// Same rule as the API: hiding a game before its draw would cancel the draw.
+function canHideFromHome(game: ReferralGame): boolean {
+  return game.status === "ended" && game.drawStatus === "completed" && Boolean(game.winnerUid);
 }
 
 // Same rule as the API (app/api/admin/referral-games/[id]): a suspended game
@@ -476,8 +484,9 @@ export default function AdminReferralGamePage() {
     }
   };
 
-  const changeStatus = async (game: ReferralGame, status: ReferralGameStatus, fallbackError: string) => {
+  const changeStatus = async (game: ReferralGame, status: ReferralGameStatus, fallbackError: string): Promise<boolean> => {
     setActionError(null);
+    setFeedback(null);
     try {
       const response = await adminFetch(`/api/admin/referral-games/${game.id}`, {
         method: "PATCH",
@@ -488,8 +497,32 @@ export default function AdminReferralGamePage() {
         const payload = (await response.json().catch(() => null)) as { error?: string } | null;
         throw new Error(payload?.error?.trim() || fallbackError);
       }
+      return true;
     } catch (statusError) {
       setActionError(statusError instanceof Error ? statusError.message : fallbackError);
+      return false;
+    }
+  };
+
+  const handleHide = async (game: ReferralGame) => {
+    if (
+      !window.confirm(
+        `Masquer le jeu de parrainage "${game.title}" de l'accueil de l'application ?\n\n` +
+          "Le gagnant, son lot, les tickets et l'historique sont conservés. " +
+          "Vous pourrez le réafficher à tout moment.",
+      )
+    ) {
+      return;
+    }
+    if (await changeStatus(game, "ended_hidden", "Impossible de masquer ce jeu.")) {
+      setFeedback(`"${game.title}" est masqué de l'accueil. Le gagnant et son lot sont conservés.`);
+    }
+  };
+
+  const handleShow = async (game: ReferralGame) => {
+    if (!window.confirm(`Réafficher le jeu de parrainage "${game.title}" sur l'accueil de l'application ?`)) return;
+    if (await changeStatus(game, "ended", "Impossible de réafficher ce jeu.")) {
+      setFeedback(`"${game.title}" est de nouveau visible sur l'accueil.`);
     }
   };
 
@@ -909,7 +942,7 @@ export default function AdminReferralGamePage() {
                     </td>
                     <td className="px-4 py-3">
                       <span className="block font-medium text-[#1a1a1a]">{game.ticketCount}</span>
-                      {game.status === "ended" && game.winnerUid ? (
+                      {(game.status === "ended" || game.status === "ended_hidden") && game.winnerUid ? (
                         <span className="block text-[11px] text-[#999]">
                           Gagnant : {game.winnerTicketCount ?? "?"}/{game.totalTicketCount ?? "?"} tickets
                         </span>
@@ -1002,6 +1035,27 @@ export default function AdminReferralGamePage() {
                         {game.status === "ended" ? (
                           <button
                             type="button"
+                            disabled={!canHideFromHome(game)}
+                            title={canHideFromHome(game) ? undefined : "Possible une fois le tirage effectué et le gagnant désigné."}
+                            onClick={() => void handleHide(game)}
+                            className="inline-flex items-center rounded-[7px] border border-[#E0E0DA] bg-white px-3 py-1.5 text-[12px] font-medium text-[#666] transition hover:bg-[#F7F7F5] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Masquer de l&apos;accueil
+                          </button>
+                        ) : null}
+                        {game.status === "ended_hidden" ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleShow(game)}
+                            className="inline-flex items-center rounded-[7px] border border-[#639922] bg-[#EAF3DE] px-3 py-1.5 text-[12px] font-medium text-[#3B6D11] transition hover:bg-[#D6ECC0]"
+                          >
+                            Réafficher
+                          </button>
+                        ) : null}
+                        {/* Not for a hidden game: the repair writes "ended", which would show it again. */}
+                        {game.status === "ended" ? (
+                          <button
+                            type="button"
                             onClick={() => void handleRepair(game)}
                             className="inline-flex items-center rounded-[7px] border border-[#E0C87A] bg-[#FBF3DD] px-3 py-1.5 text-[12px] font-medium text-[#8A6A10] transition hover:bg-[#F5E8C4]"
                           >
@@ -1031,7 +1085,7 @@ export default function AdminReferralGamePage() {
                 <h2 className="text-[16px] font-medium text-[#1a1a1a]">Participants : {selectedGame.title}</h2>
                 <p className="mt-1 text-[12px] text-[#666]">
                   {selectedGame.winnerUid ? `Gagnant : ${participants.find((participant) => participant.winner)?.label ?? selectedGame.winnerUid} (${selectedGame.winnerTicketCount ?? 0} tickets).` : "Aucun gagnant tire."}
-                  {selectedGame.status === "ended" ? ` Tirage : ${formatDisplayDate(selectedGame.endDate)}.` : ""}
+                  {selectedGame.status === "ended" || selectedGame.status === "ended_hidden" ? ` Tirage : ${formatDisplayDate(selectedGame.endDate)}.` : ""}
                 </p>
               </div>
               <button type="button" onClick={() => setSelectedGame(null)} className="text-[12px] font-medium text-[#666]">Fermer</button>

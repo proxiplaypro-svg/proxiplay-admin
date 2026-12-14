@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { getApps, initializeApp } from "firebase-admin/app";
 import { NextRequest } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST) {
   throw new Error("Les tests referral-games exigent Firestore et Auth Emulator.");
 }
 process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS = "true";
-process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||= "proxi-play-odzp2e";
-process.env.GCLOUD_PROJECT ||= process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+process.env.GCLOUD_PROJECT ||= "demo-referral-games";
+process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||= process.env.GCLOUD_PROJECT;
+// App Admin sans identifiants, reprise par getAdminApp() : jamais la production.
+if (getApps().length === 0) initializeApp({ projectId: process.env.GCLOUD_PROJECT });
 
 let DELETE: typeof import("./app/api/admin/referral-games/[id]/route").DELETE;
 let PATCH: typeof import("./app/api/admin/referral-games/[id]/route").PATCH;
@@ -178,4 +181,126 @@ test("suppression d un jeu actif ou suspendu : titre exact obligatoire, tickets 
     assert.equal(response.status, 200, status);
     assert.equal((await db.collection("referral_games").doc(gameA).get()).exists, false, status);
   }
+});
+
+// Home visibility (14/12/2026): "ended_hidden" is an ended game the app no
+// longer finds on its Home (1.1.4 asks for status "ended" only). It is display
+// only: winner, prize, tickets and history never change.
+const drawnGame = () => ({
+  status: "ended",
+  start_date: Timestamp.fromMillis(Date.now() - 48 * hour),
+  end_date: Timestamp.fromMillis(Date.now() - 24 * hour),
+  draw_status: "completed",
+  drawn_at: Timestamp.fromMillis(Date.now() - 23 * hour),
+  winner_uid: "winner",
+  winner_ref: db.doc("users/winner"),
+  prize_ref: db.doc(`prizes/referral_game_${gameA}`),
+  winner_ticket_count: 2,
+  total_ticket_count: 3,
+  eligible_ticket_count: 3,
+  ticket_count: 3,
+});
+// Exact query of the published app (1.1.4) for the finished game.
+const homeGameIds = async () =>
+  (await db.collection("referral_games").where("status", "==", "ended").where("draw_status", "==", "completed").get())
+    .docs.map((doc) => doc.id);
+
+test("masquer puis reafficher un jeu tire : seul le statut change", async () => {
+  await seedGame(gameA, drawnGame());
+  const gameRef = db.collection("referral_games").doc(gameA);
+  const prizeRef = db.doc(`prizes/referral_game_${gameA}`);
+  await gameRef.collection("entries").doc("referral-1").set({ inviter_uid: "winner", eligibility_status: "won" });
+  await prizeRef.set({ referral_game_id: gameA, prize_type: "referral_game", claimed: false, claim_code: "ABC" });
+  const photo = async () => {
+    const game = (await gameRef.get()).data() ?? {};
+    delete game.status;
+    delete game.updated_at;
+    return JSON.stringify([game, (await gameRef.collection("entries").get()).docs.map((d) => d.data()), (await prizeRef.get()).data()]);
+  };
+  const before = await photo();
+  assert.ok((await homeGameIds()).includes(gameA));
+
+  assert.equal((await patchStatus(gameA, "ended_hidden")).status, 200);
+  assert.equal(await statusOf(gameA), "ended_hidden");
+  assert.ok(!(await homeGameIds()).includes(gameA), "absent de l'accueil 1.1.4");
+  assert.equal(await photo(), before);
+
+  assert.equal((await patchStatus(gameA, "ended")).status, 200);
+  assert.ok((await homeGameIds()).includes(gameA), "de retour sur l'accueil");
+  assert.equal(await photo(), before);
+});
+
+test("masquage refuse tant que le tirage n a pas designe de gagnant", async () => {
+  for (const [label, data] of [
+    ["termine, tirage en attente", { draw_status: null, winner_uid: null }],
+    ["termine, aucun participant eligible", { draw_status: "no_eligible_entries", winner_uid: null }],
+  ] as const) {
+    await seedGame(gameA, { ...drawnGame(), ...data });
+    const response = await patchStatus(gameA, "ended_hidden");
+    assert.equal(response.status, 409, label);
+    assert.match((await response.json() as { error: string }).error, /tirage/i, label);
+    assert.equal(await statusOf(gameA), "ended", label);
+  }
+  for (const from of ["draft", "active", "suspended"]) {
+    await seedGame(gameA, { ...validDates(), status: from });
+    assert.equal((await patchStatus(gameA, "ended_hidden")).status, 409, from);
+    assert.equal(await statusOf(gameA), from, from);
+  }
+});
+
+test("un jeu masque ne peut que revenir a termine", async () => {
+  for (const to of ["draft", "active", "suspended"]) {
+    await seedGame(gameA, { ...drawnGame(), status: "ended_hidden" });
+    assert.equal((await patchStatus(gameA, to)).status, 409, to);
+    assert.equal(await statusOf(gameA), "ended_hidden", to);
+  }
+});
+
+test("masquer ou reafficher ne modifie aucun autre champ", async () => {
+  for (const [from, to] of [["ended", "ended_hidden"], ["ended_hidden", "ended"]]) {
+    await seedGame(gameA, { ...drawnGame(), status: from });
+    const response = await PATCH(
+      request(`http://localhost/api/admin/referral-games/${gameA}`, "PATCH", { status: to, winner_uid: "autre" }),
+      context(gameA),
+    );
+    assert.equal(response.status, 400, `${from} -> ${to}`);
+    const game = (await db.collection("referral_games").doc(gameA).get()).data();
+    assert.equal(game?.status, from);
+    assert.equal(game?.winner_uid, "winner");
+  }
+});
+
+test("modifier la fiche d un jeu masque ne le reaffiche pas", async () => {
+  await seedGame(gameA, { ...drawnGame(), status: "ended_hidden" });
+  const response = await PATCH(
+    request(`http://localhost/api/admin/referral-games/${gameA}`, "PATCH", { title: "Titre corrige" }),
+    context(gameA),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(await statusOf(gameA), "ended_hidden");
+});
+
+test("suppression d un jeu masque : le gagnant et les tickets restent proteges", async () => {
+  await seedGame(gameA, { ...drawnGame(), status: "ended_hidden" });
+  const response = await DELETE(request(`http://localhost/api/admin/referral-games/${gameA}`, "DELETE"), context(gameA));
+  assert.equal(response.status, 409);
+  assert.equal(await statusOf(gameA), "ended_hidden");
+});
+
+test("nouvelle campagne activee : visible, l ancien jeu reste masque", async () => {
+  await seedGame(gameA, { ...drawnGame(), status: "ended_hidden" });
+  await seedGame(gameB, validDates());
+  assert.equal((await patchStatus(gameB, "active")).status, 200);
+  assert.equal(await statusOf(gameB), "active");
+  assert.equal(await statusOf(gameA), "ended_hidden");
+});
+
+test("un appel non authentifie ne peut pas masquer un jeu", async () => {
+  await seedGame(gameA, drawnGame());
+  const response = await PATCH(
+    request(`http://localhost/api/admin/referral-games/${gameA}`, "PATCH", { status: "ended_hidden" }, ""),
+    context(gameA),
+  );
+  assert.equal(response.status, 401);
+  assert.equal(await statusOf(gameA), "ended");
 });
