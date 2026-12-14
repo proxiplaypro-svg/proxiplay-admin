@@ -12,17 +12,21 @@ function parseTimestamp(value: unknown): Timestamp | null {
   return new Timestamp(seconds, nanoseconds);
 }
 
-const kAllowedStatuses = new Set(["draft", "active", "suspended", "ended"]);
+const kAllowedStatuses = new Set(["draft", "active", "suspended", "ended", "ended_hidden"]);
 
 // Status changes the Admin may make. "active" -> "draft" is not offered any
 // more: autoManageReferralGames starts any draft whose start date is past, so
 // a game sent back to draft came back within 15 minutes. "suspended" is never
 // touched by the scheduler.
+// "ended_hidden" is a drawn game taken off the app's Home, and nothing else:
+// the Home only asks for "active" then "ended" games. Reversible; see
+// docs/referral-game-home-visibility.md.
 const kStatusTransitions: Record<string, readonly string[]> = {
   draft: ["active"],
   active: ["suspended", "ended"],
   suspended: ["active", "ended"],
-  ended: [],
+  ended: ["ended_hidden"],
+  ended_hidden: ["ended"],
 };
 
 const kStatusLabels: Record<string, string> = {
@@ -30,6 +34,7 @@ const kStatusLabels: Record<string, string> = {
   active: "actif",
   suspended: "suspendu",
   ended: "termine",
+  ended_hidden: "termine masque",
 };
 
 function readMillis(value: unknown): number | null {
@@ -79,6 +84,23 @@ export async function PATCH(
             {
               error: `Changement de statut impossible : ${kStatusLabels[currentStatus] ?? currentStatus} -> ${kStatusLabels[String(status)]}.`,
             },
+            { status: 409 },
+          );
+        }
+        if (status === "ended_hidden" || currentStatus === "ended_hidden") {
+          const otherFields = { ...rest, start_date, end_date, enseigne_id };
+          if (Object.values(otherFields).some((value) => value !== undefined)) {
+            return NextResponse.json(
+              { error: "Masquer ou reafficher un jeu ne modifie aucune autre information." },
+              { status: 400 },
+            );
+          }
+        }
+        // Not drawn yet: the nightly draw skips any status other than active
+        // or ended, so hiding the game would cancel its draw.
+        if (status === "ended_hidden" && (current.draw_status !== "completed" || !current.winner_uid)) {
+          return NextResponse.json(
+            { error: "Seul un jeu dont le tirage a designe un gagnant peut etre masque." },
             { status: 409 },
           );
         }
