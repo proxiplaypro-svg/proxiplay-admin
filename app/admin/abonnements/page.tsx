@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
   getMerchantSubscriptionsOverview,
@@ -57,6 +58,12 @@ export default function AdminAbonnementsPage() {
             Un abonnement par compte commerçant, couvrant toutes ses enseignes. Stripe reste la source de vérité
             financière ; cette vue est un miroir en lecture seule. Les tarifs négociés ne sont
             plus proposés (CGV V2.1, catalogue uniquement) ; les anciens restent affichés pour l’historique.
+            Pour accorder une remise sur la première année, créez un code promotionnel à usage unique
+            dans{" "}
+            <Link href="/admin/commerciaux" className="font-medium text-[#639922] underline">
+              Commerciaux et codes
+            </Link>
+            .
           </p>
         </div>
 
