@@ -222,19 +222,3 @@ export async function markMerchantReferralPaid(merchantUserId: string, paidRefer
   );
   await callable({ merchantUserId, paidReference });
 }
-
-export async function setMerchantCustomOffer(merchantUserId: string, amountHtCents: number, label: string) {
-  const callable = httpsCallable<
-    { merchantUserId: string; amountHtCents: number; label: string },
-    { status: string }
-  >(canonicalFunctionsClient, "adminSetMerchantCustomOffer");
-  await callable({ merchantUserId, amountHtCents, label });
-}
-
-export async function removeMerchantCustomOffer(merchantUserId: string) {
-  const callable = httpsCallable<
-    { merchantUserId: string; amountHtCents: null },
-    { status: string }
-  >(canonicalFunctionsClient, "adminSetMerchantCustomOffer");
-  await callable({ merchantUserId, amountHtCents: null });
-}
