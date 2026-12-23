@@ -11,6 +11,7 @@ import {
   getCountFromServer,
   getDoc,
   query,
+  serverTimestamp,
   Timestamp,
   updateDoc,
   where,
@@ -42,6 +43,8 @@ type FirestoreGameEditDocument = {
   enseigne_id?: DocumentReference;
   enseigne_name?: string;
   visible_public?: boolean;
+  // « Jeu affiché en boutique » (app 1.1.5) : déclaré par le commerçant.
+  shown_in_store?: boolean;
   hasMainPrize?: boolean;
   secondary_prizes?: Array<{ name?: string; count?: string | number }>;
   // Marqueurs de finalisation : voir isGameFinalized() dans
@@ -63,6 +66,7 @@ type GameFormState = {
   mainPrizeTitle: string;
   mainPrizeDescription: string;
   hasMainPrize: boolean;
+  shownInStore: boolean;
   scratchImage: string;
 };
 
@@ -130,6 +134,7 @@ function buildInitialForm(game: FirestoreGameEditDocument): GameFormState {
         : "",
     hasMainPrize,
     ...mainPrize,
+    shownInStore: game.shown_in_store === true,
     scratchImage: game.photo?.trim() ?? "",
   };
 }
@@ -479,6 +484,11 @@ export default function EditGamePage({ params }: GameEditPageProps) {
           form.hasMainPrize, form.mainPrizeTitle, form.mainPrizeDescription, deleteField(),
         ),
         photo: form.scratchImage.trim(),
+        // Écrit seulement s'il change : un jeu clôturé n'accepte qu'une
+        // liste fermée de champs (isSafeFinalizedGameUpdate).
+        ...(form.shownInStore !== game.form.shownInStore
+          ? { shown_in_store: form.shownInStore, shown_in_store_updated_at: serverTimestamp() }
+          : {}),
       });
 
       setGame((current) =>
@@ -611,6 +621,17 @@ export default function EditGamePage({ params }: GameEditPageProps) {
                 <option value="termine">Termine</option>
                 <option value="brouillon">Brouillon</option>
               </select>
+            </label>
+
+            <label className="game-edit-field">
+              <span className="search-label">Jeu affiché en boutique</span>
+              <input
+                type="checkbox"
+                checked={form.shownInStore}
+                onChange={(event) => setForm((current) => (current ? { ...current, shownInStore: event.target.checked } : current))}
+                disabled={isSubmitting}
+              />
+              <span className="helper-text">Déclaré par le commerçant dans l’application. Les joueurs voient la mention (sauf jeu QR uniquement).</span>
             </label>
 
             <label className="game-edit-field">
