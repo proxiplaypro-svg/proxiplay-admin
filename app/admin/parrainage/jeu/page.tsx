@@ -8,6 +8,8 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { db, firebaseApp, storage } from "@/lib/firebase/client-app";
 import { auth } from "@/lib/firebase/auth";
+import { parseReferralGameDate, toReferralGameDateInput } from "@/lib/admin/referralGameDates";
+
 
 // "ended_hidden": ended game taken off the app's Home. Display only.
 type ReferralGameStatus = "draft" | "active" | "suspended" | "ended" | "ended_hidden";
@@ -86,13 +88,6 @@ function formatDisplayDate(value: string | null) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
   return date.toLocaleDateString("fr-FR");
-}
-
-function parseDateInputToTimestampPayload(value: string) {
-  if (!value) return null;
-  const date = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return null;
-  return { seconds: Math.floor(date.getTime() / 1000), nanoseconds: 0 };
 }
 
 async function getAuthToken(): Promise<string> {
@@ -300,8 +295,8 @@ export default function AdminReferralGamePage() {
       if (!formState.title.trim()) {
         throw new Error("Le titre est obligatoire.");
       }
-      const startPayload = parseDateInputToTimestampPayload(formState.startDate);
-      const endPayload = parseDateInputToTimestampPayload(formState.endDate);
+      const startPayload = parseReferralGameDate(formState.startDate, "start");
+      const endPayload = parseReferralGameDate(formState.endDate, "end");
       if (!startPayload || !endPayload) {
         throw new Error("Les dates de début et de fin sont obligatoires.");
       }
@@ -376,8 +371,8 @@ export default function AdminReferralGamePage() {
       if (!formState.title.trim()) {
         throw new Error("Le titre est obligatoire.");
       }
-      const startPayload = parseDateInputToTimestampPayload(formState.startDate);
-      const endPayload = parseDateInputToTimestampPayload(formState.endDate);
+      const startPayload = parseReferralGameDate(formState.startDate, "start");
+      const endPayload = parseReferralGameDate(formState.endDate, "end");
       if (!startPayload || !endPayload) {
         throw new Error("Les dates de debut et de fin sont obligatoires.");
       }
@@ -445,8 +440,8 @@ export default function AdminReferralGamePage() {
       description: game.description,
       prizeDescription: game.prizeDescription,
       prizeValue: game.prizeValue?.toString() ?? "",
-      startDate: game.startDate?.slice(0, 10) ?? "",
-      endDate: game.endDate?.slice(0, 10) ?? "",
+      startDate: toReferralGameDateInput(game.startDate),
+      endDate: toReferralGameDateInput(game.endDate),
       enseigneId: game.enseigneId ?? "",
     });
     setCreateImageFile(null);
@@ -842,7 +837,7 @@ export default function AdminReferralGamePage() {
               />
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[12px] font-medium text-[#666]">Fin (tirage au sort à cette date)</span>
+              <span className="text-[12px] font-medium text-[#666]">Fin (le jeu se termine ce jour-là à 23h59, tirage ensuite)</span>
               <input
                 className="rounded-[8px] border border-[#E0E0DA] px-3 py-2 text-[14px] text-[#1a1a1a] focus:outline-none focus:ring-2 focus:ring-[#639922]"
                 type="date"
